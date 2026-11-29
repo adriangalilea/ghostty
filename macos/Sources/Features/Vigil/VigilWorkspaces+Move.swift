@@ -48,7 +48,7 @@ extension VigilWorkspaces {
         }
         let names = directory.conversationNames(of: source)
         let revisions = reading.revisions
-        guard let digest = try? Registry.Workspace.moveDigest(label: whole.label, emoji: whole.emoji, cwd: whole.cwd, pinned: whole.pinned ?? false,
+        guard let digest = try? Registry.Workspace.moveDigest(label: whole.label, emoji: whole.emoji, cwd: whole.cwd, keptOnTop: whole.keptOnTop ?? false, pinned: whole.pinned ?? false,
                                                                revision: whole.layoutRevision, tabs: whole.tabs ?? [], facts: revisions) else {
             return .failure(request, "source_unknown", "Could not encode the source workspace for transfer.")
         }
@@ -171,6 +171,7 @@ extension VigilWorkspaces {
         }
         var session = Workspace(name: entry.name, label: entry.label, emoji: entry.emoji, cwd: entry.cwd, tabs: entry.tabs ?? [],
                                 order: entry.order ?? 0)
+        session.keptOnTop = entry.keptOnTop ?? false
         session.pinned = entry.pinned ?? false
         session.layoutShape = VigilSessionControl.revision(session.tabs)
         if let difference = source.differs(fromArrived: entry, names: names) {
@@ -1310,7 +1311,7 @@ extension VigilWorkspaces {
         let local = newWorkspaceId()
         let me = try await moveDevice()
         let source = Registry.Workspace(name: name, label: burial.label, emoji: burial.emoji, cwd: burial.cwd, tabs: burial.tabs,
-                                        order: burial.order, pinned: burial.pinned, sidebar: burial.sidebar, buriedUntil: nil, foreground: false, layoutRevision: burial.layoutRevision)
+                                        order: burial.order, keptOnTop: burial.keptOnTop, pinned: burial.pinned ? true : nil, sidebar: burial.sidebar, buriedUntil: nil, foreground: false, layoutRevision: burial.layoutRevision)
         let owned = (Array(workspaces.values) + Array(graveyard.values)).reduce(into: Set<String>()) { $0.formUnion(ownedPaneIds($1)) }
         let staged = try source.arrived(as: local, from: device, mac: sent.mac, at: Date().timeIntervalSince1970,
                                         home: nil, here: NSHomeDirectory(), order: burial.order, ticket: id) { _ in
@@ -1370,6 +1371,7 @@ extension VigilWorkspaces {
         }
         try ticket.save()
         var workspace = Workspace(name: local, label: staged.label, emoji: staged.emoji, cwd: staged.cwd, tabs: tabs, order: burial.order)
+        workspace.keptOnTop = burial.keptOnTop
         workspace.pinned = burial.pinned
         workspace.layoutShape = VigilSessionControl.revision(tabs)
         if let first = tabs.first?.panes.first { try Durable.replace(ticket.openFile(first.id), with: Data()) }
@@ -1478,7 +1480,7 @@ extension VigilWorkspaces {
         let record = folder.appendingPathComponent("workspaces.json")
         let entries = owners.sorted().compactMap { owner -> Registry.Workspace? in
             guard let w = workspaces[owner] ?? graveyard[owner] else { return nil }
-            return .init(name: w.name, label: w.label, emoji: w.emoji, cwd: w.cwd, tabs: w.tabs, order: w.order, pinned: w.pinned,
+            return .init(name: w.name, label: w.label, emoji: w.emoji, cwd: w.cwd, tabs: w.tabs, order: w.order, keptOnTop: w.keptOnTop, pinned: w.pinned ? true : nil,
                          sidebar: w.sidebar, buriedUntil: graveyardDeadlines[owner], foreground: nil, layoutRevision: w.layoutRevision)
         }
         try Durable.create(record, with: JSONEncoder().encode(entries))
@@ -1488,6 +1490,7 @@ extension VigilWorkspaces {
         let name = keepsName ? request.session : newWorkspaceId()
         var entry = Workspace(name: name, label: initial?.label ?? request.session, emoji: initial?.emoji,
                               cwd: initial?.cwd ?? NSHomeDirectory(), tabs: withdrawn, order: initial?.order ?? 0)
+        entry.keptOnTop = initial?.keptOnTop ?? false
         entry.pinned = initial?.pinned ?? false
         entry.moveCheckpoint = saved
         entry.movedTo = move.mac
@@ -2124,7 +2127,7 @@ extension VigilWorkspaces {
             }
             revisions[pane] = revision
         }
-        guard let digest = try? Registry.Workspace.moveDigest(label: session.label, emoji: session.emoji, cwd: session.cwd, pinned: session.pinned,
+        guard let digest = try? Registry.Workspace.moveDigest(label: session.label, emoji: session.emoji, cwd: session.cwd, keptOnTop: session.keptOnTop, pinned: session.pinned,
                                                               revision: session.layoutRevision, tabs: session.tabs, facts: revisions),
               digest == request.revision else {
             return .failure(request, "source_changed", "The source changed after the destination saw it. Both copies were kept.")

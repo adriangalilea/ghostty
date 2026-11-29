@@ -36,7 +36,7 @@ extension VigilPhone {
             guard let anchor = node.anchor else { return nil }
             return MoveSubject(host: host, workspace: whole.name, label: whole.label, anchor: anchor, part: .tab)
         case .pane:
-            guard let anchor = node.followPane else { return nil }
+            guard let anchor = node.paneId else { return nil }
             return MoveSubject(host: host, workspace: whole.name, label: whole.label, anchor: anchor, part: .pane)
         case .host: return nil
         }

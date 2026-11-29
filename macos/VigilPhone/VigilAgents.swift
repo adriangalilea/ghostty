@@ -9,10 +9,10 @@ import VigilLink
 import VigilWire
 
 /// Each Mac's agents as one Live Activity on this phone (`AgentsActivity`):
-/// what needs you there and what you follow. Its Mac's hub alone starts it
-/// (by push) and draws it (`Board`); this app tells each Mac where it is
-/// reached (`AgentsRoute`: the app's push-to-start token, the running
-/// activity's own token, the key it seals to) and what you follow there,
+/// what needs you there and what is pinned there. Its Mac's hub alone
+/// starts it (by push) and draws it (`Board`); this app tells each Mac
+/// where it is reached (`AgentsRoute`: the app's push-to-start token, the
+/// running activity's own token, the key it seals to),
 /// and learns from each Mac the key it signs its notes with (`note-key`):
 /// the activity opens only notes signed by a Mac still paired here.
 ///
@@ -32,8 +32,8 @@ enum VigilAgents {
     private static var tokens: [String: (token: String, born: Double)] = [:]
     /// What each Mac was last told, so a route goes once per change.
     private static var told: [String: AgentsRoute] = [:]
-    /// The Macs to tell, and the panes followed on each.
-    private static var macs: [String: [String]] = [:]
+    /// The Macs to tell, by tether root.
+    private static var macs: Set<String> = []
     private static var enrollments: [String: String] = [:]
     private static var observed = Set<String>()
     /// Whose notes the activity opens (`NoteSenders.homes`: each Mac's note
@@ -41,14 +41,14 @@ enum VigilAgents {
     /// the widget reads it.
     private static var senders = NoteSenders()
     /// The app's own APNs token (hex), where a Mac sends a notification (a
-    /// followed pane's turn ended); nil until iOS gives it.
+    /// pinned pane's turn ended); nil until iOS gives it.
     private static var alertToken: String?
 
     /// iOS gave the app its notification token: each Mac is told.
     static func alert(_ token: String) {
         guard alertToken != token else { return }
         alertToken = token
-        for mac in macs.keys { Task { await tell(mac) } }
+        for mac in macs { Task { await tell(mac) } }
     }
 
     /// Which moments sound on this phone (`Rings`), the person's choice in
@@ -64,7 +64,7 @@ enum VigilAgents {
                 "stall": newValue.stall.rawValue, "asked": newValue.asked.rawValue, "ended": newValue.ended.rawValue,
                 "command": newValue.command.rawValue,
             ])
-            for mac in macs.keys { Task { await tell(mac) } }
+            for mac in macs { Task { await tell(mac) } }
         }
     }
 
@@ -85,7 +85,7 @@ enum VigilAgents {
             for await data in Activity<AgentsActivity>.pushToStartTokenUpdates {
                 startToken = data.map { String(format: "%02x", $0) }.joined()
                 VigilPhone.shared.receipts.info("agents", "push-to-start token", ["token": String(startToken!.prefix(8))])
-                for mac in macs.keys { await deliver(mac) }
+                for mac in macs { await deliver(mac) }
             }
         }
         Task {
@@ -103,22 +103,21 @@ enum VigilAgents {
         }
     }
 
-    /// The Macs as tether now knows them, each with what is followed there:
-    /// each is told where this phone's activity is reached (once per change;
-    /// what is followed there arrives on its `follows` stream).
+    /// The Macs as tether now knows them: each is told where this phone's
+    /// activity is reached (once per change).
     static func pairings(_ next: [String: String], continuing: Set<String>) {
         enrollments = next
-        macs = macs.filter { continuing.contains($0.key) }
+        macs = macs.intersection(continuing)
         told = told.filter { continuing.contains($0.key) }
         tokens = tokens.filter { continuing.contains($0.key) }
         keep(NoteSenders(homes: senders.homes.filter { continuing.contains($0.key) }))
     }
 
-    static func macs(_ next: [String: [String]]) {
-        let fresh = next.keys.filter { macs[$0] == nil }
+    static func macs(_ next: Set<String>) {
+        let fresh = next.subtracting(macs)
         macs = next
         // A Mac no longer paired: its notes stop opening.
-        keep(NoteSenders(homes: senders.homes.filter { next[$0.key] != nil }))
+        keep(NoteSenders(homes: senders.homes.filter { next.contains($0.key) }))
         // A Mac newly listed is told even when nothing changed here: its hub
         // may have restarted without this phone's route.
         for mac in fresh { Task { await tell(mac, force: true) } }
@@ -133,7 +132,7 @@ enum VigilAgents {
         Task {
             do {
                 let id = try await VigilLink.noteKey(node, device: mac)
-                guard enrollments[mac] == pairing, macs[mac] != nil else { return }
+                guard enrollments[mac] == pairing, macs.contains(mac) else { return }
                 var next = senders
                 next.homes[mac] = id
                 keep(next)
@@ -158,23 +157,9 @@ enum VigilAgents {
         }
     }
 
-    /// Follows a pane on a Mac, or stops: the Mac shows it (starting its
-    /// activity when none runs), now or when it is back (a kept intent:
-    /// followed, then let go before either was sent, the letting go is what
-    /// goes; once sent, both land, in order).
-    static func follow(pane: String, on mac: String, _ on: Bool) {
-        if on {
-            macs[mac, default: []].append(pane)
-            allowNotifications()
-        } else {
-            macs[mac]?.removeAll { $0 == pane }
-        }
-        Task { await send(mac, on ? .follow(Follow(pane: pane)) : .unfollow(Follow(pane: pane))) }
-    }
-
-    /// iOS's one prompt for notifications, at the first follow while it has
-    /// never been shown: a followed pane's turn that ended is a
-    /// notification, and following is the moment the person asks for it.
+    /// iOS's one prompt for notifications, at the first pin made here while
+    /// it has never been shown: a pinned pane's turn that ended is a
+    /// notification, and pinning is the moment the person asks for it.
     /// After that the choice is theirs, in iOS's Settings.
     static func allowNotifications() {
         Task {
@@ -276,13 +261,6 @@ enum VigilAgents {
         await send(mac, .agents(route))
     }
 
-    /// What a Mac's board says is followed there, as it changes (its
-    /// `follows` stream: a follow made in the Mac's sidebar included).
-    static func followed(_ panes: [String], on mac: String) {
-        guard macs[mac] != nil else { return }
-        macs[mac] = panes
-    }
-
     /// One intent for a Mac, kept until it answers (`heard`).
     private static func send(_ mac: String, _ open: Open) async {
         do {
@@ -294,7 +272,7 @@ enum VigilAgents {
         }
     }
 
-    /// A Mac's answer to a route or a follow. Refused or never reaching it,
+    /// A Mac's answer to a route. Refused or never reaching it,
     /// said, and a route is told again at the next change; lost (the Mac
     /// stopped mid-answer, or the home no longer has the transport receipt),
     /// made again from what holds now.
@@ -309,13 +287,7 @@ enum VigilAgents {
             VigilPhone.shared.receipts.warn("agents", "not told", fields.merging(["why": why]) { a, _ in a })
         case .lost(let why):
             VigilPhone.shared.receipts.warn("agents", "lost; told again from what holds now", fields.merging(["why": why]) { a, _ in a })
-            if answer.key == "agents" {
-                Task { await tell(mac, force: true) }
-            } else if let key = answer.key, key.hasPrefix("follow ") {
-                let pane = String(key.dropFirst("follow ".count))
-                let on = macs[mac]?.contains(pane) == true
-                Task { await send(mac, on ? .follow(Follow(pane: pane)) : .unfollow(Follow(pane: pane))) }
-            }
+            if answer.key == "agents" { Task { await tell(mac, force: true) } }
         }
     }
 }

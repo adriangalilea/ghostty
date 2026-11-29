@@ -26,8 +26,8 @@ struct VigilPhoneApp: App {
                 .preferredColorScheme(.dark)
                 // The app's tether node (VigilAuthz): the Macs' sessions
                 // over `vigil/1`, and an authz endpoint beside Authz for
-                // iPhone for the sessions you follow. Back on screen, both
-                // pick up where they were.
+                // iPhone, through which an activity's question is answered.
+                // Back on screen, both pick up where they were.
                 .onChange(of: phase, initial: true) { _, phase in
                     switch phase {
                     case .active: VigilAuthz.shared.start()

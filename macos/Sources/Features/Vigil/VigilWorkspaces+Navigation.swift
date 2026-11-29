@@ -511,7 +511,7 @@ extension VigilWorkspaces {
             return Reply(id: request.id, ok: true, code: "snapshot", message: "Home session topology revision.",
                          revision: session.layoutRevision, session: request.session)
         }
-        // A name, a priority, the workspace's own end: none of them moves a
+        // A name, a pin, the workspace's own end: none of them moves a
         // pane within it, so none compares a revision. Whoever asks (this
         // Mac's sidebar, another Mac's, the phone), it is done here, where
         // the workspace lives and every viewer reads it from.
@@ -537,12 +537,12 @@ extension VigilWorkspaces {
                 }
             }
             return done("Renamed.")
-        case "priority":
-            guard let priority = request.priority, holds(request.anchor) else {
+        case "pin":
+            guard let pinned = request.pinned,
+                  setPinned(workspace: request.session, anchor: request.anchor, part: request.part, pinned) else {
                 return .failure(request, "not_found", "That pane is no longer in this workspace on its Mac.")
             }
-            setPriority(pane: request.anchor, priority)
-            return done("Priority set.")
+            return done(pinned ? "Pinned." : "Unpinned.")
         case "close_workspace":
             if !request.revision.isEmpty, session.layoutRevision != request.revision {
                 return .failure(request, "conflict", "The workspace changed after the close was reviewed. Review it again.")

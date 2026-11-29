@@ -1,5 +1,5 @@
 {
-  "originHash" : "27f4b6cf2956e27b894d23c421c2b6b475e3e13a8ce526a881009699cdc8448e",
+  "originHash" : "94127ba3e4c038923ddfc708e04e889eeb6f704c18e6b4328445927ff47d59ae",
   "pins" : [
     {
       "identity" : "cbor",
@@ -77,8 +77,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/adriangalilea/swift-utils",
       "state" : {
-        "revision" : "f773bd54b693a15cdd6d9dddd23c72815ac3ed5a",
-        "version" : "0.113.12"
+        "revision" : "501347f162b2f9e88026ac6e4bf10ee134a22776",
+        "version" : "0.113.15"
       }
     }
   ],

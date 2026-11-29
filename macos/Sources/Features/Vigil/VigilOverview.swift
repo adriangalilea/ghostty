@@ -54,7 +54,7 @@ class VigilOverview: NSObject {
                     place: manager.place(session.name),
                     attention: session.attention,
                     thumbnail: session.thumbnail,
-                    pinned: manager.workspacePinned(session.name),
+                    keptOnTop: manager.workspaceKeptOnTop(session.name),
                     controller: manager.anchorController(of: session.name),
                     running: manager.runningSummary(of: session.name),
                     died: manager.diedSummary(of: session.name))
@@ -73,7 +73,7 @@ class VigilOverview: NSObject {
                 place: .windowed,
                 attention: .none,
                 thumbnail: VigilWorkspaces.windowSnapshot(controller),
-                pinned: manager.isPinned(controller),
+                keptOnTop: manager.isKeptOnTop(controller),
                 controller: controller,
                 running: [],
                 died: []))
@@ -87,7 +87,7 @@ class VigilOverview: NSObject {
             place: .background,
             attention: .none,
             thumbnail: nil,
-            pinned: false,
+            keptOnTop: false,
             controller: nil,
             running: [],
             died: []))
@@ -144,9 +144,9 @@ class VigilOverview: NSObject {
                 self?.model.selection = self?.model.entries.firstIndex { $0.id == entry.id } ?? 0
                 self?.removeSelected()
             },
-            onPin: { [weak self] entry in
+            onKeepOnTop: { [weak self] entry in
                 self?.model.selection = self?.model.entries.firstIndex { $0.id == entry.id } ?? 0
-                self?.togglePinSelected()
+                self?.toggleKeptOnTopSelected()
             },
             onRename: { [weak self] entry in
                 self?.model.selection = self?.model.entries.firstIndex { $0.id == entry.id } ?? 0
@@ -261,7 +261,7 @@ class VigilOverview: NSObject {
             case 126: self.model.move(-self.model.columns); return nil // up
             case 125: self.model.move(self.model.columns); return nil // down
             case 45: self.createSession(); return nil // n
-            case 3: self.togglePinSelected(); return nil // f: floating (on top)
+            case 3: self.toggleKeptOnTopSelected(); return nil // f: floating (on top)
             case 15: self.renameSelected(); return nil // r: rename session
             case 49: self.model.zoomed.toggle(); self.refit(); return nil // space
             case 51: self.removeSelected(); return nil // backspace
@@ -392,13 +392,13 @@ class VigilOverview: NSObject {
 
     /// Pin/unpin the selected window on top. A session stores the intent
     /// (works for background sessions too); a stray window is pure window level.
-    private func togglePinSelected() {
+    private func toggleKeptOnTopSelected() {
         guard let entry = model.selected, entry.isWindow else { return }
         let manager = VigilWorkspaces.shared
         if manager.workspaces[entry.name] != nil {
-            manager.togglePinWorkspace(entry.name)
+            manager.toggleKeptOnTop(workspace: entry.name)
         } else if let controller = entry.controller {
-            manager.togglePin(controller)
+            manager.toggleKeptOnTop(controller)
         }
         let keep = model.selection
         model.entries = buildEntries()
@@ -528,7 +528,7 @@ struct OverviewEntry: Identifiable {
     let attention: VigilWorkspaces.Attention
     let thumbnail: NSImage?
     /// Pinned on top (Antinote-style); only meaningful for live windows.
-    let pinned: Bool
+    let keptOnTop: Bool
 
     var id: String { name }
 
@@ -621,7 +621,7 @@ struct OverviewView: View {
     let onClose: () -> Void
     let onActivate: (OverviewEntry) -> Void
     let onKill: (OverviewEntry) -> Void
-    let onPin: (OverviewEntry) -> Void
+    let onKeepOnTop: (OverviewEntry) -> Void
     let onRename: (OverviewEntry) -> Void
     let onCommitRename: () -> Void
     let onRecover: (OverviewEntry) -> Void
@@ -817,9 +817,9 @@ struct OverviewView: View {
                 .overlay(alignment: .topTrailing) {
                     if entry.isWindow && !editingThis {
                         HStack(spacing: 6) {
-                            cornerButton("f", entry.pinned ? "macwindow.on.rectangle" : "macwindow",
+                            cornerButton("f", entry.keptOnTop ? "macwindow.on.rectangle" : "macwindow",
                                          tint: .white, focused: focused,
-                                         help: entry.pinned ? "Kept on top. Click to stop." : "Keep on top") { onPin(entry) }
+                                         help: entry.keptOnTop ? "Kept on top. Click to stop." : "Keep on top") { onKeepOnTop(entry) }
                             cornerButton("⌫", "trash", tint: .red, focused: focused,
                                          help: "Kill") { onKill(entry) }
                         }

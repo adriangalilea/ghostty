@@ -12,13 +12,14 @@ struct VigilWindowMark: View {
     /// The session's emoji face, shown inline (colour carries itself; no
     /// class semantics). nil session emoji shows a faint placeholder.
     let emoji: String?
-    let pinned: Bool
+    /// The window is kept on top of other windows.
+    let keptOnTop: Bool
     /// Whether this tab's dock (the right bar) is open.
     let dockOpen: Bool
     /// Opens the identity editor; nil for session-less windows (safety-net
     /// strays have no identity to edit) which then show no chip at all.
     var onEditIdentity: (() -> Void)?
-    var onTogglePin: () -> Void
+    var onToggleKeptOnTop: () -> Void
     /// Toggles the tab's dock; nil for session-less windows.
     var onToggleDock: (() -> Void)?
 
@@ -53,11 +54,11 @@ struct VigilWindowMark: View {
 
             roundButton(
                 // Floating (on top): a window hovering over another. Neutral.
-                icon: pinned ? "macwindow.on.rectangle" : "macwindow",
-                on: pinned,
+                icon: keptOnTop ? "macwindow.on.rectangle" : "macwindow",
+                on: keptOnTop,
                 color: .primary,
-                action: onTogglePin,
-                help: pinned ? "Kept on top of other windows. Click to stop."
+                action: onToggleKeptOnTop,
+                help: keptOnTop ? "Kept on top of other windows. Click to stop."
                              : "Keep this window on top of other windows.")
 
             if let onToggleDock {

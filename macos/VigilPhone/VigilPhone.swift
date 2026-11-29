@@ -257,7 +257,7 @@ final class VigilPhone: ObservableObject {
     let receipts = VigilReceipts()
     /// vigil's tether node (the one its authz endpoint runs), once up.
     private var node: TetherNode?
-    /// What this phone changes on a Mac (a pane seen, followed, where its
+    /// What this phone changes on a Mac (a pane seen, where its
     /// activity is reached), kept intents until that Mac answers
     /// (`VigilIntents`).
     private(set) var intents: VigilIntents?
@@ -269,8 +269,6 @@ final class VigilPhone: ObservableObject {
     @Published private(set) var unlinked: String?
     /// Each Mac's directory stream, open, being dialed or pausing to dial again.
     private var watches: [String: Task<Void, Never>] = [:]
-    /// Each Mac's `follows` stream: what this phone follows there, as it changes.
-    private var followWatches: [String: Task<Void, Never>] = [:]
     /// Each Mac's moves as their destination publishes them (`Open.moves`),
     /// drawn on the moving workspace's row (`Move.note`).
     private var movesWatches: [String: Task<Void, Never>] = [:]
@@ -335,8 +333,6 @@ final class VigilPhone: ObservableObject {
         let pairings = Dictionary(uniqueKeysWithValues: next.compactMap { host in host.pairing.map { (host.id, $0) } })
         let previous = UserDefaults.standard.dictionary(forKey: "vigil.phone.pairings") as? [String: String] ?? [:]
         let continuing = Set(pairings.filter { previous[$0.key] == $0.value }.keys)
-        let obsolete = Set(previous.keys).union(followed.compactMap { $0.split(separator: "/").first.map(String.init) }).subtracting(continuing)
-        for device in obsolete { followed([], on: device) }
         VigilAgents.pairings(pairings, continuing: continuing)
         if previous != pairings { UserDefaults.standard.set(pairings, forKey: "vigil.phone.pairings") }
         if next != hosts {
@@ -351,10 +347,6 @@ final class VigilPhone: ObservableObject {
             for (id, task) in watches where !continuing.contains(id) {
                 task.cancel()
                 watches[id] = nil
-            }
-            for (id, task) in followWatches where !continuing.contains(id) {
-                task.cancel()
-                followWatches[id] = nil
             }
             VigilPhoneMessages.shared.macs(continuing)
             VigilPhoneWatches.shared.macs(continuing)
@@ -372,15 +364,8 @@ final class VigilPhone: ObservableObject {
         VigilPhoneMessages.shared.macs(Set(hosts.map(\.id)))
         // And each Mac's watches.
         VigilPhoneWatches.shared.macs(Set(hosts.map(\.id)))
-        // Each Mac learns where this phone's agents activity is reached and
-        // what is followed there.
-        VigilAgents.macs(Dictionary(uniqueKeysWithValues: hosts.filter { $0.pairing != nil }.map { host in
-            (host.id, followed.compactMap { key -> String? in
-                guard key.hasPrefix(host.id + "/") else { return nil }
-                let pane = String(key.dropFirst(host.id.count + 1))
-                return Open.validPane(pane) ? pane : nil
-            })
-        }))
+        // Each Mac learns where this phone's agents activity is reached.
+        VigilAgents.macs(Set(hosts.filter { $0.pairing != nil }.map(\.id)))
     }
 
     /// vigil could not start its tether node: nothing reaches a Mac.
@@ -401,18 +386,6 @@ final class VigilPhone: ObservableObject {
     /// tether, reopened the moment the Mac may be back or the app returns
     /// to the screen); each document is the Mac's whole directory.
     private func watch(_ host: Host) {
-        if followWatches[host.id] == nil, let node {
-            let follows = VigilLink.follows(node, device: host.id)
-            followWatches[host.id] = Task { [weak self] in
-                for await panes in follows {
-                    guard !Task.isCancelled, self?.hosts.contains(where: { $0.id == host.id && $0.pairing == host.pairing }) == true else { return }
-                    VigilAgents.followed(panes, on: host.id)
-                    self?.followed(panes, on: host.id)
-                }
-                guard !Task.isCancelled else { return }
-                self?.followWatches[host.id] = nil
-            }
-        }
         if movesWatches[host.id] == nil, let node {
             let lines = VigilLink.movesLines(node, device: host.id)
             movesWatches[host.id] = Task { [weak self] in
@@ -567,16 +540,18 @@ final class VigilPhone: ObservableObject {
         var sizeOwner: String = ""
         /// A pane's place in words that tell it apart from every other pane
         /// on its Mac (`Directory.path`, the one rule): what a row outside the
-        /// tree (Following, Switch to, the pane screen) calls it.
+        /// tree (Pinned, Switch to, the pane screen) calls it.
         var path: String?
-        /// A pane's priority when it is not normal (high rings through
-        /// Focus, low never rings), as the Mac's sidebar marks it.
-        var priority: Registry.Priority?
         /// A pane open on another Mac right now.
         var onAnotherMac: Bool = false
-        /// The pane following this row follows (pane rows only: a follow is
-        /// a pane, whatever runs in it).
-        var followPane: String?
+        /// A pane row's pane, by its id on its Mac.
+        var paneId: String?
+        /// Pinned itself, as its Mac's registry says (a workspace, a tab or
+        /// a pane): what it holds is pinned with it (`Directory.pinned`).
+        var pinned: Bool = false
+        /// How a pin of this row is named to its Mac
+        /// (`WorkspaceCommand.Request.pin`); nil for a Mac's own row.
+        var pin: PinTarget?
         /// The pane a new tab or split made from this row stands beside (a
         /// workspace's: its last tab's first pane, so a new tab goes last;
         /// a tab's: its first pane; a pane's: itself). nil for a dock
@@ -586,8 +561,6 @@ final class VigilPhone: ObservableObject {
 
         /// The Mac's tether root (every id below a Mac starts with it).
         var root: String { String(id.prefix { $0 != "/" }) }
-        /// This row's follow id: `<Mac root>/<pane>`.
-        var followKey: String? { followPane.map { "\(root)/\($0)" } }
         /// This node and every node under it.
         var all: [Node] { [self] + children.flatMap(\.all) }
 
@@ -625,88 +598,38 @@ final class VigilPhone: ObservableObject {
 
     func tree() -> [Node] { nodes }
 
-    // MARK: Following: a pane on the Lock Screen
+    // MARK: Pinned: what is marked as important, on any Mac
 
-    /// Follows, by key (`<Mac root>/<pane>`, `Node.followKey`).
-    @Published private(set) var followed: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "vigil.followed") ?? []) {
-        didSet { UserDefaults.standard.set(Array(followed), forKey: "vigil.followed") }
+    /// A workspace of a Mac (no `anchor`), the tab of its pane `anchor`, or
+    /// that pane, as a pin command names it.
+    struct PinTarget: Equatable {
+        let workspace: String
+        var anchor: String = ""
+        var part: Registry.Workspace.Part?
     }
 
-    /// Every followed pane in the tree as it stands, in tree order: the
-    /// home's Following list and the ownership of their questions.
-    var followedNodes: [Node] {
-        nodes.flatMap(\.all).filter { $0.followKey.map(followed.contains) == true }
-    }
+    /// Everything pinned on every Mac, each thing once (a workspace, a tab,
+    /// a pane), in tree order: the home's Pinned list. Read from the tree,
+    /// which is each Mac's directory: a pin is its home's fact, whoever made
+    /// it.
+    var pinnedNodes: [Node] { nodes.flatMap(\.all).filter(\.pinned) }
 
-    /// How long vigil owns a followed pane (authz's limit, `Engine.ownLimit`):
-    /// renewed on every foreground and whenever a followed pane comes
-    /// alive; vigil unopened for longer hands its questions back to Authz.
-    static let ownSpan: TimeInterval = 8 * 3600
-
-    /// Follows a pane (or stops): it is owned with its Mac's authz, so its
-    /// questions come to this app and Authz for iPhone stays quiet for it,
-    /// and it rides the top of its Mac's agents activity whatever its state
-    /// (`VigilAgents`); stopping lets go of both.
-    func follow(_ node: Node, _ on: Bool) {
-        guard let key = node.followKey, let pane = node.followPane else { return }
-        if on { followed.insert(key) } else { followed.remove(key) }
-        receipts.info("follow", on ? "followed" : "no longer followed", ["pane": pane, "title": node.title])
-        if on {
-            own(node, panes: livePanes(node), until: Date().addingTimeInterval(Self.ownSpan))
-        } else {
-            let kept = Set(followedNodes.flatMap(livePanes))
-            own(node, panes: livePanes(node).filter { !kept.contains($0) }, until: Date())
-        }
-        VigilAgents.follow(pane: pane, on: node.root, on)
-    }
-
-    /// What a Mac's board says is followed there (its record: a follow made
-    /// from the Mac's own sidebar arrives this way): the Mac's keys here
-    /// become exactly those, newly followed panes owned, dropped ones let go.
-    func followed(_ panes: [String], on mac: String) {
-        let keys = Set(panes.map { "\(mac)/\($0)" })
-        let mine = followed.filter { $0.hasPrefix(mac + "/") }
-        guard keys != mine else { return }
-        let dropped = nodes.flatMap(\.all).filter { $0.followKey.map { mine.contains($0) && !keys.contains($0) } == true }
-        followed = followed.subtracting(mine).union(keys)
-        receipts.info("follow", "board's record taken", ["mac": String(mac.prefix(10)), "followed": keys.count])
-        let kept = Set(followedNodes.flatMap(livePanes))
-        for node in dropped { own(node, panes: livePanes(node).filter { !kept.contains($0) }, until: Date()) }
-        renewOwnership()
-    }
-
-    /// Every follow's panes, owned again for a full span.
-    func renewOwnership() {
-        let until = Date().addingTimeInterval(Self.ownSpan)
-        for node in followedNodes { own(node, panes: livePanes(node), until: until) }
-    }
-
-    /// The panes of the follows, as last owned: a pane that joins one is
-    /// owned when it appears.
-    private var ownedPanes: Set<String> = []
-
-    private func livePanes(_ node: Node) -> [String] { node.leaves.compactMap(\.pane?.pane) }
-
-    private func own(_ node: Node, panes: [String], until: Date) {
-        let runtime = VigilAuthz.shared.runtime
-        guard let home = runtime.macs.first(where: { $0.id == node.root }).flatMap({ mac -> String? in
-            if case .answering(let homeID, _) = mac.state { homeID } else { nil }
-        }) else {
-            return receipts.warn("follow", "its mac does not let vigil answer yet; questions stay with authz", ["title": node.title])
-        }
-        for pane in panes {
-            if until > Date() { ownedPanes.insert(pane) } else { ownedPanes.remove(pane) }
-            Task { await runtime.own(context: pane, home: home, until: until) }
-        }
-    }
-
-    /// The tree moved: a follow that gained a pane owns it (the agents
-    /// activity is its Mac's to draw).
-    private func followTree() {
-        let until = Date().addingTimeInterval(Self.ownSpan)
-        for node in followedNodes {
-            let panes = livePanes(node)
-            if !Set(panes).isSubset(of: ownedPanes) { own(node, panes: panes, until: until) }
+    /// Pins a workspace, a tab or a pane, or takes its pin away: asked of
+    /// its Mac, whose registry holds it. Its panes ride the top of that
+    /// Mac's agents activity whatever their state, and their moments ring
+    /// here. The tree draws it when the Mac's directory says so.
+    func pin(_ node: Node, _ on: Bool) {
+        guard let target = node.pin, let host = host(of: node) else { return }
+        if on { VigilAgents.allowNotifications() }
+        Task {
+            do {
+                let outcome = try await command(.pin(target.workspace, anchor: target.anchor, part: target.part, on), on: host.id)
+                guard outcome.ok else { throw CreateError.refused(outcome.message) }
+                receipts.info("pin", on ? "pinned" : "unpinned", ["mac": host.name, "title": node.title])
+            } catch {
+                receipts.warn("pin", on ? "not pinned" : "not unpinned", ["mac": host.name, "title": node.title, "err": error])
+                failure = .init(title: on ? "Not pinned" : "Not unpinned", message: "\(host.name): \(VigilLink.reason(error))")
+            }
         }
     }
 
@@ -1077,7 +1000,6 @@ final class VigilPhone: ObservableObject {
         })
         nodes = fresh
         indexTree()
-        followTree()
         let leaves = fresh.flatMap(\.leaves)
         let gridded = leaves.filter { $0.pane != nil && $0.rows > 0 }.count
         let folded = collapsed.count
@@ -1087,13 +1009,13 @@ final class VigilPhone: ObservableObject {
         // read; `glance_unread` names those).
         let glanced = leaves.filter { $0.glance != nil }
         let unread = leaves.filter { $0.glance == nil && $0.agent }.compactMap { leaf -> String? in
-            guard let pane = leaf.followPane, let host = host(of: leaf) else { return nil }
+            guard let pane = leaf.paneId, let host = host(of: leaf) else { return nil }
             return directories[host.id]?.panes[pane]?.glanceError.map { _ in pane }
         }
         receipts.info("tree", "rebuilt", [
             "panes": leaves.count, "previewable": gridded, "folded": folded,
             "glance_rows": glanced.count, "terminal_rows": leaves.count - glanced.count,
-            "agents_without_glance": leaves.filter { $0.glance == nil && $0.agent }.map { $0.followPane ?? $0.id },
+            "agents_without_glance": leaves.filter { $0.glance == nil && $0.agent }.map { $0.paneId ?? $0.id },
             "glance_unread": unread,
         ])
     }
@@ -1117,6 +1039,7 @@ final class VigilPhone: ObservableObject {
                 let tabs = s.tabs ?? []
                 let sid = "\(host.id)/\(s.name)"
                 var sess = Node(id: sid, kind: .workspace, title: s.label, emoji: s.emoji,
+                                pinned: s.pinned == true, pin: PinTarget(workspace: s.name),
                                 anchor: tabs.last?.panes.first?.id)
                 // A move of it being decided or done, its destination's word.
                 sess.subtitle = Move.note(workspace: s.name, source: host.id,
@@ -1146,16 +1069,21 @@ final class VigilPhone: ObservableObject {
                                 rows: truth?.grid?.rows ?? 0, cols: truth?.grid?.cols ?? 0,
                                 sizeOwner: truth?.owner ?? "",
                                 path: path,
-                                priority: p.priority == .normal ? nil : p.priority,
                                 onAnotherMac: truth?.lookers.contains(.mac) ?? false,
-                                followPane: p.id,
+                                paneId: p.id,
+                                pinned: p.pinned == true, pin: PinTarget(workspace: s.name, anchor: p.id, part: .pane),
                                 anchor: docked.contains(p.id) ? nil : p.id)
                 }
                 for (ti, t) in tabs.enumerated() {
                     let all = t.members
-                    let showTab = tabs.count > 1 || t.label != nil || t.emoji != nil
+                    // A pinned tab has a row of its own, as a named one does:
+                    // its pin sits there.
+                    let showTab = tabs.count > 1 || t.label != nil || t.emoji != nil || t.pinned == true
                     if showTab {
+                        let first = all.first?.id
                         var tab = Node(id: "\(sid)/t\(ti)", kind: .tab, title: dir.title(ofTab: ti, in: s), emoji: t.emoji,
+                                       pinned: t.pinned == true,
+                                       pin: first.map { PinTarget(workspace: s.name, anchor: $0, part: .tab) },
                                        anchor: t.panes.first?.id)
                         tab.children = all.map(paneNode)
                         sess.children.append(tab)

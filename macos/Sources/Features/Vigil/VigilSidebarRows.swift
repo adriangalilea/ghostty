@@ -46,9 +46,9 @@ extension VigilWorkspaces {
         }
         /// Who looks at it from off its Mac (its daemon's `viewers`).
         var lookers: [Viewer] = []
-        /// A phone follows it (the hub's board).
-        var followed: Bool = false
-        var priority: Registry.Priority = .normal
+        /// Pinned itself (`Registry.Pane.pinned`), as its home's registry
+        /// says; its tab's pin and its workspace's are on their own rows.
+        var pinned: Bool = false
         /// The agent's conversation (its glance), while one runs there: its
         /// id (Claude's session id, what `c -r` and its logs name) and its
         /// name (what the agent's own UI calls it).
@@ -114,6 +114,9 @@ extension VigilWorkspaces {
         /// You gave this tab a name or a face: it carries information of
         /// its own, so the tree never elides its row.
         var named: Bool = false
+        /// Pinned (`Registry.Tab.pinned`): it earns its row as a named tab
+        /// does, so its pin has a row to sit on.
+        var pinned: Bool = false
     }
 
     struct SidebarWorkspaceRow: Identifiable, Equatable {
@@ -132,6 +135,8 @@ extension VigilWorkspaces {
         /// A move of it being decided or done ("mbp-m4: Waiting for your
         /// answer in Authz"), from the destination's ticket (`moveNote`).
         var moving: String?
+        /// Pinned (`Registry.Workspace.pinned`).
+        var pinned: Bool = false
 
         /// A Mac's header: its name, and how it stands when that is not
         /// "here and live" ("away since 12:34", why it cannot be read).
@@ -148,10 +153,10 @@ extension VigilWorkspaces {
         }
 
         /// The ONE tab whose row the tree elides: a lone tab that carries
-        /// no information of its own (no name, no face). A lone NAMED tab
-        /// earns its row like any tab among many.
+        /// no information of its own (no name, no face, no pin). A lone
+        /// NAMED or pinned tab earns its row like any tab among many.
         var soleTab: SidebarTab? {
-            guard tabs.count == 1, let only = tabs.first, !only.named else { return nil }
+            guard tabs.count == 1, let only = tabs.first, !only.named, !only.pinned else { return nil }
             return only
         }
     }
@@ -310,6 +315,7 @@ struct SidebarInputs {
         /// The panes that have a live view on this Mac (a member tree, a
         /// dock, a held runtime): a tab with none is captured.
         let live: Set<String>
+        let pinned: Bool
     }
 
     /// Another Mac, as its rows need it: its header already worked out.
@@ -324,7 +330,6 @@ struct SidebarInputs {
 
     var workspaces: [Workspace]
     var facts: VigilFacts.Snapshot
-    var phoneFollows: Set<String>
     var continuations: [String: Registry.OfflineContinuation]
     var remotes: [Remote]
     var moveRoot: String?
@@ -484,8 +489,7 @@ final class SidebarBuilder: @unchecked Sendable {
                 watchProcs: VigilWorkspaces.watchers(facts, pane.id, program: program, managed: state != nil),
                 left: meaning?.agent == "claude" ? (meaning?.background?.commands ?? []) : nil,
                 lookers: Viewer.parse(VigilWorkspaces.lines(facts, pane.id, "viewers").joined(separator: "\n")),
-                followed: input.phoneFollows.contains(pane.id),
-                priority: pane.priority ?? .normal,
+                pinned: pane.pinned == true,
                 conversationRef: meaning?.reference,
                 conversationName: meaning?.title,
                 resumeMenu: meaning?.resumeMenu,
@@ -522,7 +526,8 @@ final class SidebarBuilder: @unchecked Sendable {
                     anchor: anchor,
                     captured: !ids.contains(where: session.live.contains),
                     emoji: tab.emoji,
-                    named: tab.label?.isEmpty == false || tab.emoji?.isEmpty == false))
+                    named: tab.label?.isEmpty == false || tab.emoji?.isEmpty == false,
+                    pinned: tab.pinned == true))
             }
             rows.append(VigilWorkspaces.SidebarWorkspaceRow(
                 id: name,
@@ -531,7 +536,8 @@ final class SidebarBuilder: @unchecked Sendable {
                 stateTag: session.place.rawValue,
                 attention: session.attention,
                 states: PaneDot.cluster(tabs.flatMap(\.panes).flatMap(\.foldedDots)),
-                tabs: tabs))
+                tabs: tabs,
+                pinned: session.pinned))
         }
         derived.keepOnly()
         let present = Set(facts.files.keys)
@@ -606,7 +612,7 @@ final class SidebarBuilder: @unchecked Sendable {
                             // Another Mac looking at a remote pane is this
                             // one (two Macs): only the phone is news.
                             lookers: truth?.lookers.filter { $0 == .phone } ?? [],
-                            priority: pane.priority ?? .normal,
+                            pinned: pane.pinned == true,
                             conversationRef: meaning?.reference,
                             conversationName: meaning?.title,
                             resumeMenu: meaning?.resumeMenu,
@@ -631,7 +637,8 @@ final class SidebarBuilder: @unchecked Sendable {
                         anchor: anchor,
                         captured: true,
                         emoji: tab.emoji,
-                        named: tab.label?.isEmpty == false || tab.emoji?.isEmpty == false))
+                        named: tab.label?.isEmpty == false || tab.emoji?.isEmpty == false,
+                        pinned: tab.pinned == true))
                 }
                 let states = tabs.flatMap(\.panes).compactMap(\.state)
                 rows.append(.init(
@@ -642,7 +649,8 @@ final class SidebarBuilder: @unchecked Sendable {
                     attention: states.contains(.blocked) ? .input : (states.contains(.done) ? .done : .none),
                     states: PaneDot.cluster(tabs.flatMap(\.panes).flatMap(\.foldedDots)),
                     tabs: tabs,
-                    host: host.header))
+                    host: host.header,
+                    pinned: session.pinned == true))
             }
         }
         return rows

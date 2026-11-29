@@ -716,7 +716,7 @@ extension Ghostty {
                 MainActor.assumeIsolated { VigilWorkspaces.shared.killCurrent() }
 
             case GHOSTTY_ACTION_VIGIL_FLOAT:
-                MainActor.assumeIsolated { VigilWorkspaces.shared.togglePinFront() }
+                MainActor.assumeIsolated { VigilWorkspaces.shared.toggleKeptOnTopFront() }
 
             case GHOSTTY_ACTION_VIGIL_TRANSPORT:
                 guard target.tag == GHOSTTY_TARGET_SURFACE, let surface = target.target.surface,

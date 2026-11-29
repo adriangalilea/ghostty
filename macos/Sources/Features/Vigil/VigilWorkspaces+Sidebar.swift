@@ -65,13 +65,12 @@ extension VigilWorkspaces {
             }
             return SidebarInputs.Workspace(
                 name: session.name, label: session.label, emoji: session.emoji, order: session.order,
-                attention: session.attention, place: place(session.name), tabs: session.tabs, live: live)
+                attention: session.attention, place: place(session.name), tabs: session.tabs, live: live, pinned: session.pinned)
         }
         let remote = VigilRemote.shared
         return SidebarInputs(
             workspaces: sessions,
             facts: facts,
-            phoneFollows: phoneFollows,
             continuations: offlineContinuations(),
             remotes: remote.sidebarInputs(),
             moveRoot: moveRoot,
@@ -79,37 +78,38 @@ extension VigilWorkspaces {
                 + remote.hosts.map { (name: $0.name, tickets: $0.moves) },
             home: NSHomeDirectory())
     }
-    // MARK: Pin on top
+    // MARK: Keep on top
 
-    /// Apply a pin state to a live window (Antinote-style float-on-top +
-    /// follow-across-spaces).
-    func applyPin(_ window: NSWindow, _ pin: Bool) {
-        window.level = pin ? .floating : .normal
-        window.collectionBehavior = pin
+    /// Keeps a live window on top of other windows, or stops (Antinote-style
+    /// float-on-top + follow-across-spaces).
+    func applyKeptOnTop(_ window: NSWindow, _ on: Bool) {
+        window.level = on ? .floating : .normal
+        window.collectionBehavior = on
             ? [.canJoinAllSpaces, .fullScreenAuxiliary]
             : [.managed]
     }
 
-    /// Toggle pin for a session-less window (safety net): pure window level.
-    func togglePin(_ controller: TerminalController) {
+    /// Keep on top toggled for a session-less window (safety net): pure
+    /// window level.
+    func toggleKeptOnTop(_ controller: TerminalController) {
         guard let window = controller.window else { return }
-        applyPin(window, !isPinned(controller))
+        applyKeptOnTop(window, !isKeptOnTop(controller))
     }
 
-    func isPinned(_ controller: TerminalController) -> Bool {
+    func isKeptOnTop(_ controller: TerminalController) -> Bool {
         controller.window?.level == .floating
     }
 
-    /// Toggle pin for a SESSION by name, whatever its state. The intent is
-    /// stored on the session (persisted) so it survives detach/quit/reboot,
-    /// and a background session can be pinned before it has a window;
-    /// live windows get it applied immediately.
-    func togglePinWorkspace(_ name: String) {
+    /// Keep on top toggled for a SESSION by name, whatever its state. The
+    /// intent is stored on the session (persisted) so it survives
+    /// detach/quit/reboot, and a background session can be kept on top
+    /// before it has a window; live windows get it applied immediately.
+    func toggleKeptOnTop(workspace name: String) {
         guard workspaces[name] != nil else { return }
-        workspaces[name]!.pinned.toggle()
-        let pin = workspaces[name]!.pinned
+        workspaces[name]!.keptOnTop.toggle()
+        let on = workspaces[name]!.keptOnTop
         for member in members(of: name) {
-            if let window = member.window { applyPin(window, pin) }
+            if let window = member.window { applyKeptOnTop(window, on) }
         }
         persist()
     }
@@ -129,15 +129,29 @@ extension VigilWorkspaces {
         persist()
     }
 
-    /// A pane's priority (nil = normal), stored on the pane (it moves with
-    /// it): read by the broker for every request it files from then on and
-    /// by the hub's board for how loudly a followed pane rings.
-    func setPriority(pane: String, _ priority: Registry.Priority) {
-        guard editPane(pane, { $0.priority = priority == .normal ? nil : priority }) else {
-            return sidebarLog.error("priority not stored: nothing owns the pane", ["pane": pane])
+    // MARK: Pin
+
+    /// Pins or unpins the workspace `name` (no `part`), the tab of its pane
+    /// `anchor`, or that pane: stored in the registry, on the thing itself
+    /// (it moves with it), where every sidebar, the phone and the hub's
+    /// board read it (`Directory.pinned`). False when the workspace does not
+    /// hold what is named.
+    @discardableResult
+    func setPinned(workspace name: String, anchor: String = "", part: Registry.Workspace.Part? = nil, _ on: Bool) -> Bool {
+        guard let tabs = workspaces[name]?.tabs else { return false }
+        switch part {
+        case nil:
+            workspaces[name]!.pinned = on
+        case .tab?:
+            guard let index = tabs.firstIndex(where: { $0.paneIds.contains(anchor) }) else { return false }
+            workspaces[name]!.tabs[index].pinned = on ? true : nil
+        case .pane?:
+            guard tabs.contains(where: { $0.paneIds.contains(anchor) }), editPane(anchor, { $0.pinned = on ? true : nil }) else { return false }
         }
-        sidebarLog.info("priority set", ["pane": pane, "priority": priority.rawValue])
+        sidebarLog.info(on ? "pinned" : "unpinned", ["workspace": name, "anchor": anchor, "part": part?.rawValue ?? "workspace"])
         persist()
+        NotificationCenter.default.post(name: Self.stateDidChange, object: nil)
+        return true
     }
 
     /// Edit a pane where the registry holds it (a tab's split or its dock),
@@ -170,63 +184,18 @@ extension VigilWorkspaces {
         return landed
     }
 
-    func priority(ofPane pane: String) -> Registry.Priority {
-        for session in workspaces.values {
-            for tab in session.tabs {
-                if let found = tab.members.first(where: { $0.id == pane }) { return found.priority ?? .normal }
-            }
-        }
-        return .normal
+    /// Whether a session is kept on top (its stored intent).
+    func workspaceKeptOnTop(_ name: String) -> Bool {
+        workspaces[name]?.keptOnTop ?? false
     }
 
-    func watchPhoneFollows() {
-        let fd = Darwin.open(VigilPaths.agent.path, O_EVTONLY)
-        guard fd >= 0 else { return followLog.error("cannot watch the phones' follows", ["path": VigilPaths.agent.path, "errno": errno]) }
-        let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .global(qos: .utility))
-        let read: @Sendable () -> Void = {
-            struct Phone: Decodable { var follows: [String] }
-            let phones = (try? Data(contentsOf: VigilPaths.agent.appendingPathComponent("board-status.json")))
-                .flatMap { try? JSONDecoder().decode([Phone].self, from: $0) } ?? []
-            let follows = Set(phones.flatMap(\.follows))
-            DispatchQueue.main.async {
-                VigilWorkspaces.shared.phoneFollows = follows
-                VigilWorkspaces.shared.phonesRegistered = !phones.isEmpty
-            }
-        }
-        watch.setEventHandler(handler: read)
-        watch.setCancelHandler { close(fd) }
-        boardWatch = watch
-        watch.resume()
-        DispatchQueue.global(qos: .utility).async(execute: read)
-    }
-
-    /// Follows (or stops) a pane on every phone registered with this Mac's
-    /// hub: it rides the top of the phone's agents activity, and the phone
-    /// learns it as its own follow. The hub's board is the record; a
-    /// blocking local call, off main.
-    nonisolated func followOnPhones(pane: String, _ on: Bool) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                let phones = try Local.Client(socket: VigilPaths.hub).follow(pane: pane, on)
-                followLog.info(on ? "followed" : "no longer followed", ["pane": pane, "phones": phones])
-            } catch {
-                followLog.error(on ? "follow failed" : "unfollow failed", ["pane": pane, "err": error])
-            }
-        }
-    }
-
-    /// The pin state of a session (its stored intent).
-    func workspacePinned(_ name: String) -> Bool {
-        workspaces[name]?.pinned ?? false
-    }
-
-    /// Pin/unpin the front window (menu + keybind entry point).
-    func togglePinFront() {
+    /// Keep on top toggled for the front window (menu + keybind entry point).
+    func toggleKeptOnTopFront() {
         guard let controller = TerminalController.preferredParent else { return }
         if let name = workspaceName(of: controller) {
-            togglePinWorkspace(name)
+            toggleKeptOnTop(workspace: name)
         } else {
-            togglePin(controller)
+            toggleKeptOnTop(controller)
         }
         // Refresh the titlebar mark so the float icon reflects the new state
         // now, not on the next focus change.

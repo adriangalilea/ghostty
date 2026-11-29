@@ -20,7 +20,7 @@ struct VigilSidebarView: View {
     @AppStorage(VigilSidebarSize.key) private var sidebarFontSize = VigilSidebarSize.compact
     private var scale: CGFloat { CGFloat(VigilSidebarSize.bounded(sidebarFontSize) / VigilSidebarSize.compact) }
     /// Every mark on a row's right (the gears, the antenna, the dots, an
-    /// ending, a conflict, who looks, a pin, a priority) is sized from the
+    /// ending, a conflict, who looks, a pin) is sized from the
     /// row's text, by the one rule the phone's rows use (`PaneMarkSizes`).
     private var marks: PaneMarkSizes { PaneMarkSizes(text: 11 * scale) }
     @State private var resumeReceipt: PaneResumeReceipt?
@@ -162,8 +162,10 @@ struct VigilSidebarView: View {
             .receive(on: DispatchQueue.main)) { _ in model.refreshFocus() }
     }
 
-    /// The Workspaces section: the tree, and the burial tray under it.
+    /// The Workspaces section: what is pinned, the tree, and the burial
+    /// tray under it.
     @ViewBuilder private var workspaces: some View {
+            pinnedSection
             ScrollViewReader { proxy in
                 GeometryReader { geo in
                     ScrollView {
@@ -685,14 +687,6 @@ struct VigilSidebarView: View {
         return image
     }
 
-    private static func symbol(of priority: Registry.Priority) -> String {
-        switch priority {
-        case .high: "exclamationmark"
-        case .normal: "bell"
-        case .low: "moon"
-        }
-    }
-
     /// A folded row's count, the button that opens it.
     private func unfold(_ id: String, _ count: Int, _ open: @escaping () -> Void) -> some View {
         ThreadFolded(count: count, size: 9 * scale, hovering: foldHover(id), open: open)
@@ -795,6 +789,7 @@ struct VigilSidebarView: View {
             HStack(spacing: marks.gap) {
                 // A move of it being decided or done, as its destination says it.
                 movingMark(row.moving)
+                if row.pinned { pinMark("Pinned: every pane of it is on the phone's activity and rings there") }
                 // Where it came from, folded or not, until its panes are opened.
                 arrivedMark(row.tabs.flatMap(\.panes).compactMap(\.arrived))
                 if collapsed { foldedMarks(row.tabs.flatMap(\.panes)) }
@@ -831,6 +826,7 @@ struct VigilSidebarView: View {
                             ? VigilWorkspaces.shared.identityContext(name: id)
                             : "a workspace of terminal panes: \(row.tabs.flatMap(\.panes).map(\.title).joined(separator: ", "))")
                 } label: { Label("Rename…", systemImage: "pencil") }
+                pinItem(home, pinned: row.pinned)
                 if let anchor = row.tabs.last?.anchor {
                     Button {
                         VigilWorkspaces.shared.newTab(home, after: anchor, in: model.hostController)
@@ -910,6 +906,7 @@ struct VigilSidebarView: View {
             if collapsed { unfold(tab.id, tab.panes.count) { model.collapsedTabs.remove(tab.id) } }
             Spacer(minLength: 4)
             HStack(spacing: marks.gap) {
+                if tab.pinned { pinMark("Pinned: every pane of it is on the phone's activity and rings there") }
                 if collapsed { foldedMarks(tab.panes) }
                 followKeycap(tab.id)
                 if collapsed { AntennaMark(what: tab.panes.flatMap(\.sentries), sizes: marks) }
@@ -950,6 +947,7 @@ struct VigilSidebarView: View {
                             context: "a terminal tab. running: \(tab.panes.map(\.title).joined(separator: ", "))\n"
                                 + VigilWorkspaces.shared.workContext(panes: tab.panes.compactMap(\.paneId)))
                     } label: { Label("Rename…", systemImage: "pencil") }
+                    pinItem(home, anchor: anchor, part: .tab, pinned: tab.pinned)
                     // A tab can move alone, from any Mac.
                     moveItem(home, anchor: anchor, part: .tab)
                 }
@@ -1234,34 +1232,12 @@ struct VigilSidebarView: View {
                     }
                 }
 
-                // Any pane, whatever runs in it: an agent's stall or a
-                // command's end rings on the phone, as loud as its priority.
-                // Only with a phone registered here: following and priority
-                // are what the phone shows and how loudly it rings.
-                if let there, VigilWorkspaces.shared.phonesRegistered {
+                // Any pane, whatever runs in it, on any Mac: pinned, it is
+                // at the top of every sidebar and on the phone's activity,
+                // where an agent's stall or a command's end rings.
+                if let there {
                     Divider()
-                    // What a phone follows is each Mac's own board's to
-                    // hold, and this Mac holds its own: offered on its panes.
-                    if let paneId = pane.paneId {
-                        let following = VigilWorkspaces.shared.phoneFollows.contains(paneId)
-                        Button {
-                            VigilWorkspaces.shared.followOnPhones(pane: paneId, !following)
-                        } label: {
-                            Label(following ? "Stop Following on iPhone" : "Follow on iPhone",
-                                  systemImage: following ? "pin.slash" : "pin")
-                        }
-                    }
-                    Menu {
-                        menu {
-                            ForEach(Registry.Priority.allCases, id: \.self) { priority in
-                                Toggle(isOn: Binding(
-                                    get: { VigilWorkspaces.shared.priority(home, pane: there) == priority },
-                                    set: { if $0 { VigilWorkspaces.shared.setPriority(home, pane: there, priority) } })) {
-                                    Label(priority.rawValue.capitalized, systemImage: Self.symbol(of: priority))
-                                }
-                            }
-                        }
-                    } label: { Label("Priority", systemImage: "bell") }
+                    pinItem(home, anchor: there, part: .pane, pinned: pane.pinned)
                 }
                 // The ids we communicate by, each where it exists.
                 if !pane.identifiers.isEmpty {
@@ -1425,8 +1401,7 @@ struct VigilSidebarView: View {
 
     /// What a pane is to the world beyond this window, each only when it
     /// differs from the default: what its agent runs in the background,
-    /// who looks from elsewhere (the phone, another Mac), a phone following
-    /// it, its priority (high rings through Focus, low never rings). Its
+    /// who looks from elsewhere (the phone, another Mac), its pin. Its
     /// antenna follows them on the row (`AntennaMark`): a declared lease,
     /// or something alive here that no agent accounts for
     /// (`SidebarPane.sentries`), which is which in its tooltip. NOT an eye:
@@ -1458,14 +1433,120 @@ struct VigilSidebarView: View {
             // own, what a turn left running the antenna's.
             if let background = pane.background { GearsMark(backgrounds: [background], sizes: marks) }
             lookerGlyphs(pane.lookers)
-            if pane.followed {
-                mark("pin.fill", .primary.opacity(0.75), "Followed on iPhone: its stalls and ends ring there")
+            if pane.pinned { pinMark("Pinned: on the phone's activity, its stalls and ends ring there") }
+        }
+    }
+
+    /// The one pin mark, on a pinned workspace's, tab's or pane's row.
+    private func pinMark(_ help: String) -> some View {
+        mark("pin.fill", .primary.opacity(0.75), help)
+    }
+
+    /// Pin or Unpin in a row's menu, sent to the row's home.
+    private func pinItem(
+        _ home: VigilWorkspaces.RowHome, anchor: String = "", part: Registry.Workspace.Part? = nil, pinned: Bool
+    ) -> some View {
+        Button {
+            VigilWorkspaces.shared.pinRow(home, anchor: anchor, part: part, !pinned)
+        } label: {
+            Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+        }
+    }
+
+    // MARK: Pinned (every pinned workspace, tab and pane of every Mac)
+
+    /// One pinned thing, as the section at the top lists it.
+    private struct PinnedRow: Identifiable {
+        let id: String
+        let emoji: String?
+        let title: String
+        /// Its Mac's name when that is not this one.
+        let mac: String?
+        let dots: [PaneDot]
+        /// What a press on it is: the press on its row in the tree.
+        let hit: VigilHitRow
+        let home: VigilWorkspaces.RowHome
+        let anchor: String
+        let part: Registry.Workspace.Part?
+    }
+
+    /// Every pinned thing in the tree's own order: a workspace, then its
+    /// pinned tabs, then its pinned panes, this Mac first.
+    private var pinnedRows: [PinnedRow] {
+        model.rows.flatMap { row -> [PinnedRow] in
+            let home = VigilWorkspaces.RowHome(row: row.id)
+            let mac = row.host?.name
+            var out: [PinnedRow] = []
+            if row.pinned {
+                out.append(PinnedRow(
+                    id: "pinned:" + row.id, emoji: row.emoji, title: row.label, mac: mac, dots: row.states,
+                    hit: VigilHitRow(id: row.id, kind: .session(row.id)), home: home, anchor: "", part: nil))
             }
-            switch pane.priority {
-            case .high: mark("exclamationmark", .orange, "High priority: rings through Focus")
-            case .low: mark("moon.fill", .secondary, "Low priority: never rings")
-            case .normal: EmptyView()
+            for tab in row.tabs where tab.pinned {
+                out.append(PinnedRow(
+                    id: "pinned:" + tab.id, emoji: tab.emoji, title: "\(row.label) › \(tab.title)", mac: mac,
+                    dots: PaneDot.cluster(tab.panes.flatMap(\.foldedDots)),
+                    hit: VigilHitRow(id: tab.id, kind: .tab(session: row.id, anchor: tab.anchor)), home: home,
+                    anchor: tab.anchor.map(home.there) ?? "", part: .tab))
             }
+            for tab in row.tabs {
+                for pane in tab.panes where pane.pinned {
+                    let id = "\(tab.id)#\(pane.id)"
+                    out.append(PinnedRow(
+                        id: "pinned:" + id, emoji: pane.emoji, title: pane.title, mac: mac, dots: pane.foldedDots,
+                        hit: VigilHitRow(id: id, kind: .pane(session: row.id, tabAnchor: tab.anchor, paneId: pane.navigationId)),
+                        home: home, anchor: home.there(pane.id), part: .pane))
+                }
+            }
+            return out
+        }
+    }
+
+    /// The Pinned section, above the tree: each pinned thing as a row that
+    /// goes where its row in the tree goes, with the tree's face, name and
+    /// dots. Its rows are buttons of their own, outside the tree's geometry
+    /// map, which holds each tree row once.
+    @ViewBuilder private var pinnedSection: some View {
+        let pinned = pinnedRows
+        if !pinned.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Label("Pinned", systemImage: "pin.fill")
+                    .font(.system(size: 9 * scale, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, tree.edge)
+                    .padding(.bottom, 2)
+                ForEach(pinned) { row in
+                    let hoverId = Self.hostHover + row.id
+                    Button { model.clicked(row.hit) } label: {
+                        HStack(spacing: Grid.gap) {
+                            Text(face(row.emoji)).font(.system(size: 11 * scale)).frame(width: Grid.icon)
+                            Text(row.title).font(.system(size: 11 * scale)).lineLimit(1).truncationMode(.middle)
+                            if let mac = row.mac {
+                                Text(mac).font(.system(size: 9 * scale)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            PaneDots(dots: row.dots, sizes: marks)
+                        }
+                        .frame(height: 22 * scale)
+                        .padding(.horizontal, tree.edge)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(hovered == hoverId ? 0.08 : 0)))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { inside in
+                        if inside { hovered = hoverId } else if hovered == hoverId { hovered = nil }
+                    }
+                    .contextMenu {
+                        menu { pinItem(row.home, anchor: row.anchor, part: row.part, pinned: true) }
+                    }
+                    .help(row.mac.map { "\(row.title) on \($0)" } ?? row.title)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 6)
+            .padding(.bottom, 4)
+            Divider().opacity(0.4)
         }
     }
 

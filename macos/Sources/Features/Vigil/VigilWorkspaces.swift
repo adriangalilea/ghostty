@@ -398,10 +398,13 @@ class VigilWorkspaces {
         var tabs: [Registry.Tab] = []
         /// Manual overview ordering (drag & drop); lower first.
         var order: Int = 0
-        /// Pinned-on-top intent, persisted: applied to the window whenever
-        /// the session is windowed (open/re-embed/resurrect), so a pin
+        /// Keep-on-top intent, persisted: applied to the window whenever
+        /// the session is windowed (open/re-embed/resurrect), so it
         /// survives detach, quit and reboot, and a background session can
-        /// be pinned before it even has a window.
+        /// be kept on top before it even has a window.
+        var keptOnTop: Bool = false
+        /// Marked as important (`Registry.Workspace.pinned`): top of every
+        /// sidebar, every pane of it on the phone's activity.
         var pinned: Bool = false
         /// The session tree sidebar of this session's window: shown or
         /// hidden, persisted; nil = the app-wide default (the last toggle
@@ -689,19 +692,6 @@ class VigilWorkspaces {
     /// net) keep a runtime label keyed by the controller.
     var strayLabels: [ObjectIdentifier: String] = [:]
 
-    /// The panes the phones registered here follow, as the hub's
-    /// board records it (`board-status.json`, its one writer): read off main
-    /// whenever the harness directory changes, so the sidebar's "Follow on
-    /// iPhone" says what is true, whichever side followed.
-    var phoneFollows: Set<String> = [] {
-        didSet { if phoneFollows != oldValue { NotificationCenter.default.post(name: Self.stateDidChange, object: nil) } }
-    }
-    /// Some phone is registered with this Mac's hub: only then is there
-    /// anything to follow on or ring on (the same read as `phoneFollows`).
-    var phonesRegistered = false {
-        didSet { if phonesRegistered != oldValue { NotificationCenter.default.post(name: Self.stateDidChange, object: nil) } }
-    }
-    var boardWatch: DispatchSourceFileSystemObject?
 
     /// True while quitting should mean "become a menu bar service" instead of
     /// dying. Flipped by quitForReal (the eye menu's explicit kill).
@@ -774,7 +764,6 @@ class VigilWorkspaces {
         }
         startEventWatcher()
         startStateDirWatcher()
-        watchPhoneFollows()
         // The broker runs on every Mac and the screen's context follows
         // focus (VigilHarnessCoordinator observes its own chokepoints). Next
         // tick: it reads this manager, which is still being built here
@@ -1482,10 +1471,10 @@ class VigilWorkspaces {
         refreshWorkspaceRevisions()
         persisting = false
         var entries = workspaces.values.map {
-            Registry.Workspace(name: $0.name, label: $0.label, emoji: $0.emoji, cwd: $0.cwd, tabs: $0.tabs, order: $0.order, pinned: $0.pinned, sidebar: $0.sidebar, buriedUntil: nil, foreground: isForeground($0), layoutRevision: $0.layoutRevision, front: $0.front)
+            Registry.Workspace(name: $0.name, label: $0.label, emoji: $0.emoji, cwd: $0.cwd, tabs: $0.tabs, order: $0.order, keptOnTop: $0.keptOnTop, pinned: $0.pinned ? true : nil, sidebar: $0.sidebar, buriedUntil: nil, foreground: isForeground($0), layoutRevision: $0.layoutRevision, front: $0.front)
         }
         entries += graveyard.values.map {
-            Registry.Workspace(name: $0.name, label: $0.label, emoji: $0.emoji, cwd: $0.cwd, tabs: $0.tabs, order: $0.order, pinned: $0.pinned, sidebar: $0.sidebar, buriedUntil: graveyardDeadlines[$0.name], foreground: false, layoutRevision: $0.layoutRevision, buriedFrom: $0.buriedFrom, movedTo: $0.movedTo, moveRevisions: $0.moveRevisions, moveTranscripts: $0.moveTranscripts, moveCheckpoint: $0.moveCheckpoint, closing: $0.closing)
+            Registry.Workspace(name: $0.name, label: $0.label, emoji: $0.emoji, cwd: $0.cwd, tabs: $0.tabs, order: $0.order, keptOnTop: $0.keptOnTop, pinned: $0.pinned ? true : nil, sidebar: $0.sidebar, buriedUntil: graveyardDeadlines[$0.name], foreground: false, layoutRevision: $0.layoutRevision, buriedFrom: $0.buriedFrom, movedTo: $0.movedTo, moveRevisions: $0.moveRevisions, moveTranscripts: $0.moveTranscripts, moveCheckpoint: $0.moveCheckpoint, closing: $0.closing)
         }
         let claims = offlineContinuations()
         if !claims.isEmpty {
@@ -1709,17 +1698,17 @@ class VigilWorkspaces {
 
             let name = workspaceName(of: controller)
 
-            // Enforce a session's stored pin intent on its live window
-            // (covers resurrection/re-embed for free); session-less windows
-            // keep their pure window-level pin.
+            // Enforce a session's stored keep-on-top intent on its live
+            // window (covers resurrection/re-embed for free); session-less
+            // windows keep their pure window level.
             if let name, let session = workspaces[name] {
-                applyPin(window, session.pinned)
+                applyKeptOnTop(window, session.keptOnTop)
             }
             // The tab bar wears the stored tab identity, refreshed at the
             // same chokepoint as every other window mark (mounts, swaps,
             // focus changes) so it can never drift from the sidebar row.
             syncTabTitle(controller)
-            let pinned = name.map { workspacePinned($0) } ?? isPinned(controller)
+            let keptOnTop = name.map { workspaceKeptOnTop($0) } ?? isKeptOnTop(controller)
 
             // Closures capture the controller WEAKLY: the accessory lives
             // on the window, so a strong capture is a window→accessory→
@@ -1727,15 +1716,15 @@ class VigilWorkspaces {
             let mark = VigilWindowMark(
                 label: name.flatMap { workspaces[$0]?.label },
                 emoji: name.flatMap { workspaces[$0]?.emoji },
-                pinned: pinned,
+                keptOnTop: keptOnTop,
                 dockOpen: (dockMap.object(forKey: controller).map { !$0.collapsed } ?? false) || VigilBars.shared.aside(in: controller) != nil,
                 onEditIdentity: name.map { n in { VigilIdentity.editModal(name: n) } },
-                onTogglePin: { [weak self, weak controller] in
+                onToggleKeptOnTop: { [weak self, weak controller] in
                     guard let controller else { return }
                     if let name {
-                        self?.togglePinWorkspace(name)
+                        self?.toggleKeptOnTop(workspace: name)
                     } else {
-                        self?.togglePin(controller)
+                        self?.toggleKeptOnTop(controller)
                         self?.persist()
                     }
                 },
@@ -1826,6 +1815,7 @@ class VigilWorkspaces {
                 order: entry.order ?? 0)
             session.layoutRevision = entry.layoutRevision
             session.layoutShape = VigilSessionControl.revision(session.tabs)
+            session.keptOnTop = entry.keptOnTop ?? false
             session.pinned = entry.pinned ?? false
             session.sidebar = entry.sidebar
             session.foreground = entry.foreground ?? false

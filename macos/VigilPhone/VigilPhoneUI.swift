@@ -183,8 +183,8 @@ struct HomeView: View {
                                            description: Text("A Mac shows up here once it is paired with this iPhone and runs vigil. Pair it in Settings (⚙︎)."))
                         .padding(.top, 80)
                 }
-                let following = model.followedNodes
-                if !following.isEmpty { FollowingList(nodes: following) }
+                let pinned = model.pinnedNodes
+                if !pinned.isEmpty { PinnedList(nodes: pinned) }
                 ForEach(tree) { node in
                     TreeNodeView(node: node, depth: 0)
                 }
@@ -228,16 +228,17 @@ struct HomeView: View {
     }
 }
 
-/// The panes this phone follows (their stalls and ends ring here, they
-/// lead their Mac's activity on the Lock Screen), above the tree: each
-/// named in full with its Mac, opened by a tap, let go by its pin.
-struct FollowingList: View {
+/// What is pinned on any Mac (a workspace, a tab, a pane: its panes'
+/// stalls and ends ring here, they lead their Mac's activity on the Lock
+/// Screen), above the tree: each named in full with its Mac, a pane opened
+/// by a tap, unpinned by its pin.
+struct PinnedList: View {
     let nodes: [VigilPhone.Node]
     @EnvironmentObject private var model: VigilPhone
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Label("Following", systemImage: FollowMark.symbol)
+            Label("Pinned", systemImage: PinMark.symbol)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
@@ -251,14 +252,14 @@ struct FollowingList: View {
                             label(node)
                         }
                     }
-                    Button { model.follow(node, false) } label: {
-                        Image(systemName: FollowMark.unfollowSymbol)
+                    Button { model.pin(node, false) } label: {
+                        Image(systemName: PinMark.unpinSymbol)
                             .frame(width: 36, height: 32)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("Unfollow \(node.path ?? node.title)")
+                    .accessibilityLabel("Unpin \(node.path ?? node.title)")
                 }
                 .padding(.horizontal, 8)
             }
@@ -268,26 +269,34 @@ struct FollowingList: View {
         .padding(.bottom, 6)
     }
 
+    /// A pane by its state and its words; a workspace or a tab by its panes'
+    /// dots and what it is.
     private func label(_ node: VigilPhone.Node) -> some View {
         HStack(spacing: 8) {
-            Circle().fill(node.alive ? (node.state ?? .idle).tint : Color.gray.opacity(0.3)).frame(width: 8, height: 8)
+            if node.kind == .pane {
+                Circle().fill(node.alive ? (node.state ?? .idle).tint : Color.gray.opacity(0.3)).frame(width: 8, height: 8)
+            } else {
+                Text(node.emoji ?? "·").font(.caption).frame(width: 8)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Text(node.path ?? node.title).font(.subheadline).lineLimit(1)
-                Text([model.host(of: node)?.name, node.words].compactMap { $0 }.joined(separator: " · "))
+                Text([model.host(of: node)?.name, node.kind == .pane ? node.words : (node.kind == .tab ? "Tab" : "Workspace")]
+                    .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
+            if node.kind != .pane { PaneDots(dots: node.cluster, sizes: TreeNodeView.markSizes) }
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
     }
 }
 
-/// Following, in one symbol on every surface: the pin the Lock Screen
-/// wears on a followed row, the tree's mark, the Following list.
-enum FollowMark {
+/// A pin, in one symbol on every surface: the Lock Screen's mark on a
+/// pinned row, the tree's mark, the Pinned list.
+enum PinMark {
     static let symbol = "pin.fill"
-    static let unfollowSymbol = "pin.slash"
+    static let unpinSymbol = "pin.slash"
 }
 
 /// What was closed on any Mac and still waits out its grace, as on the
@@ -482,17 +491,16 @@ struct TreeNodeView: View {
                 }
             }
             // The ids we communicate by, each where it exists.
-            if let pane = node.followPane {
+            if let pane = node.paneId {
                 Section {
                     CopyItem(label: "Copy Pane ID", value: pane)
                     if let name = node.glance?.title { CopyItem(label: "Copy Conversation Name", value: name) }
                     if let id = node.glance?.conversation { CopyItem(label: "Copy Conversation ID", value: id) }
                 }
             }
-            if node.followPane != nil {
-                Button { model.follow(node, !following) } label: {
-                    Label(following ? "Unfollow" : "Follow on this iPhone",
-                          systemImage: following ? FollowMark.unfollowSymbol : FollowMark.symbol)
+            if node.pin != nil {
+                Button { model.pin(node, !node.pinned) } label: {
+                    Label(node.pinned ? "Unpin" : "Pin", systemImage: node.pinned ? PinMark.unpinSymbol : "pin")
                 }
             }
             // The watches whose verdict reaches it, as the Mac's row offers them.
@@ -517,7 +525,7 @@ struct TreeNodeView: View {
                 }
                 switch node.kind {
                 case .pane:
-                    if let pane = node.followPane { Section { CloseItems(host: host, anchor: pane) } }
+                    if let pane = node.paneId { Section { CloseItems(host: host, anchor: pane) } }
                 case .tab:
                     if let anchor = node.anchor { Section { CloseItems(host: host, anchor: anchor, pane: false) } }
                 case .host, .workspace: EmptyView()
@@ -569,12 +577,9 @@ struct TreeNodeView: View {
     static let tree = ThreadTreeMetrics.touch
     static let gap: CGFloat = 6
 
-    /// Followed on this phone (its activity on the Lock Screen).
-    private var following: Bool { node.followKey.map(model.followed.contains) == true }
-
-    /// What a pane is beyond this tree, each only when it differs from the
+    /// What a row is beyond this tree, each only when it differs from the
     /// default, as the Mac's sidebar marks it: open on another Mac right
-    /// now, followed here, its priority.
+    /// now, pinned.
     @ViewBuilder private var marks: some View {
         // What runs beside its agent, as the Mac's sidebar draws it: the
         // gears with their count, the antenna. A folded row: its panes'.
@@ -590,18 +595,9 @@ struct TreeNodeView: View {
             Image(systemName: "laptopcomputer").font(.caption2.weight(.bold)).foregroundStyle(.cyan)
                 .accessibilityLabel("Open on another Mac right now")
         }
-        if following {
-            Image(systemName: FollowMark.symbol).font(.caption2).foregroundStyle(.primary.opacity(0.75))
-                .accessibilityLabel("Followed on this iPhone")
-        }
-        switch node.priority {
-        case .high?:
-            Image(systemName: "exclamationmark").font(.caption2.weight(.bold)).foregroundStyle(.orange)
-                .accessibilityLabel("High priority: rings through Focus")
-        case .low?:
-            Image(systemName: "moon.fill").font(.caption2).foregroundStyle(.secondary)
-                .accessibilityLabel("Low priority: never rings")
-        case .normal?, nil: EmptyView()
+        if node.pinned {
+            Image(systemName: PinMark.symbol).font(.caption2).foregroundStyle(.primary.opacity(0.75))
+                .accessibilityLabel("Pinned")
         }
     }
 
@@ -663,7 +659,7 @@ private struct PhonePaneProblems: View {
 
     private var items: [PaneProblemItem] {
         leaves.flatMap { leaf -> [PaneProblemItem] in
-            guard let id = leaf.followPane, let host = model.host(of: leaf) else { return [] }
+            guard let id = leaf.paneId, let host = model.host(of: leaf) else { return [] }
             let ref = leaf.pane ?? PaneRef(host: host, pane: id, title: leaf.path ?? leaf.title)
             let glance = leaf.glance ?? leaf.restartRecovery
             let writers = glance.flatMap { g in g.conversation.flatMap { model.writerProblems[ConversationRef(agent: g.agent, id: $0)] } }
@@ -824,7 +820,7 @@ struct GlanceRow<Marks: View>: View {
                 marks()
             }
             card.padding(.leading, 21)
-            if let pane = node.followPane {
+            if let pane = node.paneId {
                 InkMiddleTruncate(pane, tail: "-").font(.caption2.monospaced())
                     .foregroundStyle(.tertiary)
                     .padding(.leading, 21)
@@ -1915,7 +1911,7 @@ struct SettingsView: View {
     }
 }
 
-/// Which moments of a pane you follow sound on this phone (`Rings`). Each
+/// Which moments of a pinned pane sound on this phone (`Rings`). Each
 /// Mac is told the choice and sets how loudly its card and its
 /// notifications arrive; silent, they are still shown.
 struct SoundsSection: View {
@@ -1933,8 +1929,8 @@ struct SoundsSection: View {
                     Text("Through Focus").tag(Rings.Loud.through)
                 }
             }
-        } header: { Text("Sounds, for what you follow") } footer: {
-            Text("Sound follows this iPhone: the silent switch, Do Not Disturb and a Focus hold it back. Through Focus passes them. A low-priority pane never sounds. Off still shows it.")
+        } header: { Text("Sounds, for what you pin") } footer: {
+            Text("Sound follows this iPhone: the silent switch, Do Not Disturb and a Focus hold it back. Through Focus passes them. A pane that is not pinned never sounds. Off still shows it.")
         }
     }
 

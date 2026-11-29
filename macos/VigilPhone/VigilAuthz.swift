@@ -7,10 +7,10 @@ import VigilActivity
 import VigilWire
 
 /// vigil for iPhone as an authz endpoint ("vigil on <phone>"), beside Authz
-/// for iPhone on the same device. It presents only what it owns: the
-/// panes of what you follow (a session, a tab, a pane), whose questions it
-/// shows in their Live Activity and answers through authz. Everything else stays
-/// Authz's (authz.space README "Owned contexts: one presenter per device").
+/// for iPhone on the same device. It presents only what it owns, and it
+/// owns no context: every question is Authz's to present, on every device
+/// (authz.space README "Owned contexts: one presenter per device"). A
+/// question a Mac's activity shows is answered through this endpoint.
 @MainActor final class VigilAuthz {
     static let shared = VigilAuthz()
 
@@ -22,15 +22,14 @@ import VigilWire
 
     /// Starts (or, back on screen, resumes) the app's tether node: it joins
     /// the homes, and the phone model reaches the Macs' sessions through
-    /// it. Asks APNs for this app's push address: owning a context counts
-    /// only while its owner can be reached.
+    /// it. Asks APNs for this app's push address, where a Mac's
+    /// notifications reach it.
     func start() {
         Task {
             await runtime.start()
             VigilPhone.shared.receipts.info("authz", "runtime started", ["status": "\(self.runtime.status)"])
             if let node = runtime.node {
                 VigilPhone.shared.attach(node: node)
-                VigilPhone.shared.renewOwnership()
             } else {
                 // Nothing reaches a Mac without the node: said, never blank.
                 VigilPhone.shared.unlinked(runtime.status)
@@ -98,7 +97,7 @@ import VigilWire
 }
 
 /// The app delegate: APNs answers here (a SwiftUI app has no other door),
-/// and so do the notifications of a followed session's questions (the
+/// and so do the notifications of a pane's questions (the
 /// extension opened their sealed notes, `RequestNotification`).
 final class VigilAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {

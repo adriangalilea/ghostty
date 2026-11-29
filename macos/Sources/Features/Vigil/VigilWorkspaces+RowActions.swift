@@ -90,17 +90,14 @@ extension VigilWorkspaces {
         }
     }
 
-    // MARK: Priority
+    // MARK: Pin
 
-    /// A pane's priority as its home holds it.
-    func priority(_ home: RowHome, pane: String) -> Registry.Priority {
-        guard let device = home.device else { return priority(ofPane: pane) }
-        let tabs = VigilRemote.shared.host(device)?.directory?.live.first { $0.name == home.workspace }?.tabs ?? []
-        return tabs.flatMap(\.members).first { $0.id == pane }?.priority ?? .normal
-    }
-
-    func setPriority(_ home: RowHome, pane: String, _ priority: Registry.Priority) {
-        ask(home, .priority(home.workspace, pane: pane, priority), failing: "Priority not set\(home.mac.map { " on \($0)" } ?? "")")
+    /// A workspace (no `anchor`), the tab of its pane `anchor` or that pane
+    /// pinned or unpinned at its home, where every sidebar and the phone
+    /// read it from.
+    func pinRow(_ home: RowHome, anchor: String = "", part: Registry.Workspace.Part? = nil, _ on: Bool) {
+        ask(home, .pin(home.workspace, anchor: anchor, part: part, on),
+            failing: "Not \(on ? "pinned" : "unpinned")\(home.mac.map { " on \($0)" } ?? "")")
     }
 
     // MARK: Close
