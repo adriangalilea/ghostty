@@ -18,9 +18,7 @@ extension VigilWorkspaces {
     /// must never resurrect windows as a side effect.
     func cycle() {
         reconcile()
-        let sessionWindows = workspaces.values
-            .sorted { ($0.order, $0.label) < ($1.order, $1.label) }
-            .compactMap { session in focusWindow(of: session.name) }
+        let sessionWindows = ordered.compactMap { session in focusWindow(of: session.name) }
         let strays = strayControllers().compactMap(\.window)
         let ring = sessionWindows + strays
         guard !ring.isEmpty else { return }
@@ -100,43 +98,36 @@ extension VigilWorkspaces {
         return id
     }
 
-    /// The identity key of the tab a window currently shows: its ANCHOR
-    /// pane, the same key the sidebar uses, so both surfaces name the same
-    /// thing.
-    func tabIdentityKey(for controller: TerminalController) -> String? {
-        controller.surfaceTree.compactMap(\.vigilAttachId).first.map { "tab:\($0)" }
-    }
-
-    /// ONE name per tab. The sidebar row and the native tab bar were two
-    /// independent names for the same tab: the row showed the stored
-    /// identity, the tab bar showed the raw terminal title (ghostty's 👻
-    /// default when a swap left it stale), and ghostty's own Change Tab
-    /// Title was a THIRD, unstored one. The stored identity is the name,
-    /// and ghostty's titleOverride is how it reaches the tab bar.
-    /// What a tab is CALLED, one answer for every surface that shows it
-    /// (the native tab bar, the sidebar row, the rename prompt's seed).
-    /// Two surfaces computing this separately is how a tab ends up as
-    /// "Auto-play video thumbnails" in the tab bar and "tab 3" in the
-    /// sidebar at the same time.
-    func tabDisplayName(anchor: String) -> (emoji: String?, label: String?) {
-        let custom = customIdentity("tab:\(anchor)")
-        if let label = custom?.label, !label.isEmpty {
-            return (custom?.emoji, label)
+    /// The tab of this Mac's registry a window shows: the one that holds a
+    /// pane of its surface tree, known by its id (`Registry.Tab.id`) from
+    /// there on. nil for a window of no workspace here (a mirror of another
+    /// Mac's tab).
+    func tab(shownIn controller: TerminalController) -> Registry.Tab? {
+        for pane in controller.surfaceTree.compactMap(\.vigilAttachId) {
+            if let tab = tab(holding: pane) { return tab }
         }
-        // Nothing typed: the tab still knows what it IS - its anchor's
-        // remembered terminal title, then the program running there.
-        return (custom?.emoji, capturedTitle(ofPane: anchor) ?? paneProgram(anchor))
+        return nil
     }
 
-    func syncTabTitle(_ controller: TerminalController) {
-        guard let key = tabIdentityKey(for: controller) else { return }
-        // The title carries the NAME alone. The face renders in the face
-        // control (tab accessory, sidebar), never inline in the label: an
-        // emoji inside the title text inherited the label's dimmed color
-        // and washed out, and the titlebar center is session territory.
-        let name = tabDisplayName(anchor: String(key.dropFirst(4)))
-        controller.titleOverride = (name.label?.isEmpty == false) ? name.label : nil
+    /// What a tab is CALLED in the native tab bar: the string its sidebar
+    /// row and the phone show (`Directory.title(of:)`), from this Mac's
+    /// registry, or from its Mac's directory for a mirror of another Mac's
+    /// tab. nil: the window shows no tab of a workspace.
+    func tabTitle(shownIn controller: TerminalController) -> String? {
+        if let tab = tab(shownIn: controller) { return Directory.title(of: tab, home: NSHomeDirectory()) }
+        let ids = Set(controller.surfaceTree.compactMap(\.vigilAttachId))
+        guard let name = mirroredWorkspace(of: controller), let (device, remote) = VigilRemote.shared.session(name),
+              let tab = (remote.tabs ?? []).first(where: { !Set($0.paneIds).isDisjoint(with: ids) }),
+              let directory = VigilRemote.shared.host(device)?.directory else { return nil }
+        return directory.title(of: tab)
+    }
 
+    /// ghostty's titleOverride is how the tab's one name reaches the tab
+    /// bar. The title carries the NAME alone: the face renders in the face
+    /// control (tab accessory, sidebar), never inline in the label, where an
+    /// emoji inherits the label's dimmed color and washes out.
+    func syncTabTitle(_ controller: TerminalController) {
+        controller.titleOverride = tabTitle(shownIn: controller)
         if let window = controller.window { VigilTabFaces.sync(window) }
     }
 
@@ -147,8 +138,8 @@ extension VigilWorkspaces {
     /// a tab no workspace here owns (a mirror of another Mac's).
     @discardableResult
     func setTabLabel(_ controller: TerminalController, _ label: String?) -> Bool {
-        guard let key = tabIdentityKey(for: controller) else { return false }
-        return setCustomIdentity(key: key, label: label, emoji: customIdentity(key)?.emoji)
+        guard let tab = tab(shownIn: controller) else { return false }
+        return setTabIdentity(tab.id, label: label, emoji: tab.emoji)
     }
 
     /// A pane's name set from outside the identity editor (AppleScript's
@@ -171,24 +162,23 @@ extension VigilWorkspaces {
         if let label, !label.isEmpty { payload["name"] = .string(label) }
         let agent = (try? HarnessWire.call(RPCRequest("agent.name", .object(payload))))?.ok == true
         registryLog.info("pane named", ["pane": id, "to": agent ? "its agent" : "the pane"])
-        return setCustomIdentity(key: id, label: agent ? nil : label, emoji: emoji)
+        return setCustomIdentity(pane: id, label: agent ? nil : label, emoji: emoji)
     }
 
     /// Rename the TAB shown in this window, through the one identity editor
     /// (emoji picker, transcript-aware suggestion, persisted). Replaces
     /// ghostty's plain text prompt for vigil windows.
     func promptTabIdentity(_ controller: TerminalController) -> Bool {
-        guard let key = tabIdentityKey(for: controller) else { return false }
-        let anchor = String(key.dropFirst(4))
-        let current = customIdentity(key)
+        guard let tab = tab(shownIn: controller) else { return false }
+        let id = tab.id
         let panes = controller.surfaceTree.compactMap(\.vigilAttachId)
         VigilIdentity.editModal(
             title: "Tab identity",
-            label: current?.label ?? controller.window?.title ?? "",
-            emoji: current?.emoji,
+            label: tab.label ?? "",
+            emoji: tab.emoji,
             context: "a terminal tab.\n" + workContext(panes: panes)
         ) { [weak self, weak controller] label, emoji in
-            self?.setCustomIdentity(key: "tab:\(anchor)", label: label, emoji: emoji)
+            self?.setTabIdentity(id, label: label, emoji: emoji)
             if let controller { self?.syncTabTitle(controller) }
         }
         return true

@@ -14,7 +14,6 @@ extension VigilWorkspaces {
         /// daemon id: local rename, drag and close paths must stay separate.
         var navigationId: String? { paneId ?? (VigilRemote.split(id) != nil ? id : nil) }
         let title: String         // display: the one naming rule (`Directory.titles`)
-        var messageAlias: String? = nil
         let program: String?      // the argv truth alone; nil = just a shell
         let state: AgentState?
         /// Its row's dots, by the one rule every surface draws (`PaneDot`):
@@ -99,12 +98,16 @@ extension VigilWorkspaces {
     }
 
     struct SidebarTab: Identifiable, Equatable {
+        /// The row's id: the tab's own under its workspace's (`tabRowId`).
         let id: String
+        /// The tab's id in its Mac's registry (`Registry.Tab.id`): who it is.
+        let tab: String
         let title: String
         let index: Int
         let panes: [SidebarPane]
-        /// Any pane id of this tab: the join key row clicks resolve by
-        /// (indices shift as tabs mount and release, pane ids never lie).
+        /// A pane of this tab, the first: how a click or a command reaches
+        /// the tab (a workspace command names a tab by a pane of it). Never
+        /// who the tab is.
         var anchor: String?
         /// Exists as its capture only (lazy shapeshift): daemons run, no
         /// views until a viewport mounts it.
@@ -161,12 +164,13 @@ extension VigilWorkspaces {
         }
     }
 
-    /// Row identity FOLLOWS THE TAB (its anchor pane), never its
-    /// position: index-based ids made selection, collapse and rename
-    /// UI stick to whatever tab happened to sit at that row after a
-    /// reorder (the renamed-tab-was-a-different-terminal bug).
-    nonisolated static func tabRowId(_ session: String, anchor: String?, index: Int = 0) -> String {
-        anchor.map { "\(session)-tab-\($0)" } ?? "\(session)-t\(index)"
+    /// A tab row's identity is the TAB's (`Registry.Tab.id`) under its
+    /// workspace row's (`session`, device-namespaced for another Mac's),
+    /// never its position nor a pane of it: selection, collapse and rename
+    /// stay with the tab through a reorder and through its first pane
+    /// closing.
+    nonisolated static func tabRowId(_ session: String, tab: String) -> String {
+        "\(session)-tab-\(tab)"
     }
 
     // MARK: A pane's facts, read from one facts revision
@@ -467,20 +471,18 @@ final class SidebarBuilder: @unchecked Sendable {
             let known = Dictionary(uniqueKeysWithValues: members.map { ($0.id, paneFacts($0.id)) })
             let names = derived.titles(members, known, home: input.home)
             return members.indices.map {
-                paneRow(members[$0], title: names[$0], facts: known[members[$0].id]!,
-                        tabAlias: members.count == 1 ? tab.label : nil, isDock: $0 >= tab.panes.count)
+                paneRow(members[$0], title: names[$0], facts: known[members[$0].id]!, isDock: $0 >= tab.panes.count)
             }
         }
 
         func paneRow(_ pane: Registry.Pane, title: String, facts paneFacts: Directory.Facts,
-                     tabAlias: String?, isDock: Bool) -> VigilWorkspaces.SidebarPane {
+                     isDock: Bool) -> VigilWorkspaces.SidebarPane {
             let (program, meaning) = derived.pane(pane.id, paneFacts)
             let state = VigilWorkspaces.localAgentState(facts, pane.id)
             return VigilWorkspaces.SidebarPane(
                 id: pane.id,
                 paneId: pane.id,
                 title: title,
-                messageAlias: pane.label ?? tabAlias,
                 program: program,
                 state: VigilWorkspaces.shown(state, ack: VigilWorkspaces.localAck(facts, pane.id)),
                 isDock: isDock,
@@ -508,18 +510,23 @@ final class SidebarBuilder: @unchecked Sendable {
         }
 
         var rows: [VigilWorkspaces.SidebarWorkspaceRow] = []
-        for session in input.workspaces.sorted(by: { ($0.order, $0.label) < ($1.order, $1.label) }) {
+        // The order every list of this Mac's workspaces shows (`Directory.rank`).
+        let listed = input.workspaces.sorted {
+            Directory.rank(order: $0.order, label: $0.label, name: $0.name) < Directory.rank(order: $1.order, label: $1.label, name: $1.name)
+        }
+        for session in listed {
             let name = session.name
             var tabs: [VigilWorkspaces.SidebarTab] = []
-            // A tab's skim label: yours, else WHERE it lives (home as `~`),
-            // namesakes numbered: the phone's rule, the phone's strings.
+            // A tab's skim label: yours, else WHERE it lives (home as `~`):
+            // the phone's rule, the phone's strings.
             let tabTitles = Directory.titles(ofTabs: session.tabs, home: input.home)
             for (index, tab) in session.tabs.enumerated() {
                 let ids = tab.paneIds
                 guard !ids.isEmpty else { continue }
                 let anchor = tab.panes.first?.id ?? tab.dock?.panes.first?.id
                 tabs.append(VigilWorkspaces.SidebarTab(
-                    id: VigilWorkspaces.tabRowId(name, anchor: anchor, index: index),
+                    id: VigilWorkspaces.tabRowId(name, tab: tab.id),
+                    tab: tab.id,
                     title: tabTitles[index],
                     index: index,
                     panes: paneRows(tab),
@@ -604,7 +611,6 @@ final class SidebarBuilder: @unchecked Sendable {
                             id: VigilRemote.compositeId(host.device, pane.id),
                             paneId: nil,
                             title: paneTitles[pane.id] ?? pane.ownName(truth, home: dir.home),
-                            messageAlias: pane.label ?? (all.count == 1 ? tab.label : nil),
                             program: truth?.program,
                             state: truth?.shown,
                             isDock: offset >= tab.panes.count,
@@ -630,7 +636,8 @@ final class SidebarBuilder: @unchecked Sendable {
                     }
                     let anchor = all.first.map { VigilRemote.compositeId(host.device, $0.id) }
                     tabs.append(.init(
-                        id: VigilWorkspaces.tabRowId(composite, anchor: anchor, index: index),
+                        id: VigilWorkspaces.tabRowId(composite, tab: tab.id),
+                        tab: tab.id,
                         title: tabTitles[index],
                         index: index,
                         panes: panes,

@@ -2304,7 +2304,7 @@ extension VigilWorkspaces {
             let tabs = part == nil ? session.tabs : session.tabs.filter { $0.members.contains { $0.id == anchor } }
             let members = part == .pane ? tabs.flatMap(\.members).filter { $0.id == anchor } : tabs.flatMap(\.members)
             return (Move.Question(panes: members.map { pane in
-                Move.Pane(pane: pane.id, agent: nil, conversation: nil, cwd: pane.cwd, name: pane.name, work: paneWork(pane.id))
+                Move.Pane(pane: pane.id, agent: nil, conversation: nil, cwd: pane.cwd, name: paneName(pane), work: paneWork(pane.id))
             }, commit: false), .here)
         }
         guard let host = VigilRemote.shared.host(device), let directory = VigilRemote.shared.sourceDirectory(device),

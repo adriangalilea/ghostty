@@ -1081,7 +1081,7 @@ final class VigilPhone: ObservableObject {
                     let showTab = tabs.count > 1 || t.label != nil || t.emoji != nil || t.pinned == true
                     if showTab {
                         let first = all.first?.id
-                        var tab = Node(id: "\(sid)/t\(ti)", kind: .tab, title: dir.title(ofTab: ti, in: s), emoji: t.emoji,
+                        var tab = Node(id: "\(sid)/\(t.id)", kind: .tab, title: dir.title(of: t), emoji: t.emoji,
                                        pinned: t.pinned == true,
                                        pin: first.map { PinTarget(workspace: s.name, anchor: $0, part: .tab) },
                                        anchor: t.panes.first?.id)

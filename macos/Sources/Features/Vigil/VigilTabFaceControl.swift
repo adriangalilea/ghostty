@@ -164,7 +164,7 @@ enum VigilTabFaces {
         for (index, tabButton) in buttons.enumerated() {
             guard let tabWindow = host.tabbedWindows?[safe: index],
                   let controller = tabWindow.windowController as? TerminalController,
-                  let key = VigilWorkspaces.shared.tabIdentityKey(for: controller)
+                  let tab = VigilWorkspaces.shared.tab(shownIn: controller)
             else { continue }
 
             let control: VigilTabFaceControl
@@ -183,15 +183,10 @@ enum VigilTabFaces {
                     control.centerYAnchor.constraint(equalTo: tabButton.centerYAnchor),
                 ])
             }
-            control.update(emoji: VigilWorkspaces.shared.customIdentity(key)?.emoji)
+            control.update(emoji: tab.emoji)
             control.onPick = { [weak controller] picked in
-                guard let controller,
-                      let key = VigilWorkspaces.shared.tabIdentityKey(for: controller)
-                else { return }
-                VigilWorkspaces.shared.setCustomIdentity(
-                    key: key,
-                    label: VigilWorkspaces.shared.customIdentity(key)?.label,
-                    emoji: picked)
+                guard let controller, let tab = VigilWorkspaces.shared.tab(shownIn: controller) else { return }
+                VigilWorkspaces.shared.setTabIdentity(tab.id, label: tab.label, emoji: picked)
             }
         }
     }

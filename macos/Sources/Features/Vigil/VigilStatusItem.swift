@@ -166,7 +166,7 @@ class VigilStatusItem: NSObject, NSMenuDelegate {
             menu.addItem(item)
         }
 
-        for session in manager.workspaces.values.sorted(by: { $0.label < $1.label }) {
+        for session in manager.ordered {
             let place = manager.place(session.name)
             let verb: String
             switch place {

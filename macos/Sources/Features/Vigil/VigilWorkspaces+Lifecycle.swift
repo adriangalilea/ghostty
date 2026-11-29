@@ -1450,9 +1450,8 @@ extension VigilWorkspaces {
     /// when anything was restored (the caller then skips the virgin
     /// initial window).
     func restoreForegroundWorkspaces() -> Bool {
-        let names = workspaces.values
+        let names = ordered
             .filter { $0.foreground && place($0.name) == .background }
-            .sorted { ($0.order, $0.label) < ($1.order, $1.label) }
             .map(\.name)
         for name in names {
             workspaces[name]!.foreground = false

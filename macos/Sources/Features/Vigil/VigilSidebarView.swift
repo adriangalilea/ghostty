@@ -880,21 +880,16 @@ struct VigilSidebarView: View {
                 scale: scale,
                 font: .system(size: 11 * scale, weight: tab.captured ? .regular : .medium),
                 color: tab.captured ? .secondary : .primary,
-                onRename: tab.anchor.map { anchor in
-                    { label in
-                        VigilWorkspaces.shared.setCustomIdentity(
-                            key: "tab:\(anchor)", label: label,
-                            emoji: VigilWorkspaces.shared.customIdentity("tab:\(anchor)")?.emoji)
-                    }
-                },
-                onPickEmoji: tab.anchor.map { anchor in
-                    { emoji in
-                        VigilWorkspaces.shared.setCustomIdentity(
-                            key: "tab:\(anchor)",
-                            label: VigilWorkspaces.shared.customIdentity("tab:\(anchor)")?.label,
-                            emoji: emoji)
-                    }
-                }
+                // Named in place only on its own Mac, by its id; another
+                // Mac's tab is renamed from its menu, a command to its home.
+                onRename: VigilRemote.split(session) == nil ? { label in
+                    VigilWorkspaces.shared.setTabIdentity(
+                        tab.tab, label: label, emoji: VigilWorkspaces.shared.tab(tab.tab)?.emoji)
+                } : nil,
+                onPickEmoji: VigilRemote.split(session) == nil ? { emoji in
+                    VigilWorkspaces.shared.setTabIdentity(
+                        tab.tab, label: VigilWorkspaces.shared.tab(tab.tab)?.label, emoji: emoji)
+                } : nil
             ) {
                 Image(systemName: tab.captured ? "rectangle.on.rectangle" : "rectangle.inset.filled.on.rectangle")
                     .font(.system(size: 9 * scale))
@@ -1103,7 +1098,7 @@ struct VigilSidebarView: View {
                 onPickEmoji: pane.paneId.map { id in
                     { emoji in
                         VigilWorkspaces.shared.setCustomIdentity(
-                            key: id,
+                            pane: id,
                             label: VigilWorkspaces.shared.customIdentity(id)?.label,
                             emoji: emoji)
                     }

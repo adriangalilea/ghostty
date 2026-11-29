@@ -310,33 +310,34 @@ struct VigilDockStrip: View {
     }
 }
 
-/// The chip's label: the pane's program (argv truth from its daemon's tree
-/// file) when it runs something, else its live surface title.
+/// The chip's label: the tenant's face and name as its sidebar row has them
+/// (the one naming rule, `Registry.Pane.ownName`), taken from the rows the
+/// sidebar last built and followed as they change. A tenant of this Mac no
+/// row lists yet (born a moment ago) is named by the same rule now.
 private struct VigilDockTenantLabel: View {
     @ObservedObject var surface: Ghostty.SurfaceView
+    @State private var row: VigilWorkspaces.SidebarPane?
 
     var body: some View {
         Text(label)
             .font(.system(size: 10, weight: .medium))
             .lineLimit(1)
             .frame(maxWidth: 120)
+            .onReceive(VigilSidebarSnapshots.shared.$built) { built in
+                let found = rowId.flatMap { id in built.rows.lazy.flatMap(\.tabs).flatMap(\.panes).first { $0.id == id } }
+                if found?.title != row?.title || found?.emoji != row?.emoji { row = found }
+            }
+    }
+
+    /// The tenant's row id: its pane id, under its Mac's for another Mac's.
+    private var rowId: String? {
+        surface.vigilAttachId.map { pane in surface.vigilHost.map { VigilRemote.compositeId($0, pane) } ?? pane }
     }
 
     private var label: String {
-        if let pane = surface.vigilAttachId {
-            if let custom = VigilWorkspaces.shared.customIdentity(pane) {
-                let face = custom.emoji.flatMap(\.first).map { "\($0) " } ?? ""
-                if let name = custom.label { return face + name }
-                if !face.isEmpty, let program = VigilWorkspaces.shared.paneProgram(pane) {
-                    return face + program
-                }
-            }
-            if let program = VigilWorkspaces.shared.paneProgram(pane) {
-                return program
-            }
-        }
-        let title = surface.title.trimmingCharacters(in: .whitespaces)
-        return title.isEmpty ? "shell" : title
+        if let row { return (row.emoji.flatMap(\.first).map { "\($0) " } ?? "") + row.title }
+        guard let pane = surface.vigilAttachId.flatMap(VigilWorkspaces.shared.registered) else { return "" }
+        return (pane.emoji.flatMap(\.first).map { "\($0) " } ?? "") + VigilWorkspaces.shared.paneName(pane)
     }
 }
 

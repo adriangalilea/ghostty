@@ -25,9 +25,7 @@ extension VigilWorkspaces {
             return place(session.name) == .background
         }
         if let hit = recent.compactMap({ workspaces[$0] }).first(where: mountable) { return hit.name }
-        return workspaces.values.filter(mountable)
-            .sorted { ($0.order, $0.label) < ($1.order, $1.label) }
-            .first?.name
+        return ordered.first(where: mountable)?.name
     }
 
     // MARK: Attention (fed by agent adapters through the wake events log)

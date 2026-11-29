@@ -186,7 +186,7 @@ final class VigilMessageStore: ObservableObject {
                     (key, navigation) = ("\(here)/\(paneId)", paneId)
                 }
                 next[key] = Named(
-                    title: pane.messageAlias ?? pane.member?.alias ?? pane.conversationName ?? pane.member?.name ?? pane.title,
+                    title: pane.title,
                     mac: remote == nil ? nil : row.host?.name, workspace: row.id, navigation: navigation)
             }
         }

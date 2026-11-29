@@ -69,14 +69,11 @@ final class VigilPhoneMessages: ObservableObject {
         if unread != marks.unread { marks.unread = unread }
     }
 
-    /// A pane of the host `root` as its row names it: what a watch calls it.
+    /// A pane of the host `root` as its row names it (`Directory.title(of:)`):
+    /// what a chat and a watch call it. Its id while no directory lists it.
     static func title(root: String, pane: String) -> String {
-        let phone = VigilPhone.shared
-        let mac = phone.hosts.first { $0.id == root }?.name ?? "a Mac"
-        let place = phone.directories[root]?.place(of: pane)
-        let alias = place?.pane.label ?? place.flatMap { $0.tab.members.count == 1 ? $0.tab.label : nil }
-        let node = phone.node(for: PaneRef(host: .init(id: root, name: mac), pane: pane, title: ""))
-        return alias ?? node?.glance?.member?.alias ?? node?.glance?.title ?? node?.glance?.member?.name ?? node?.title ?? pane
+        guard let directory = VigilPhone.shared.directories[root], let place = directory.place(of: pane) else { return pane }
+        return directory.title(of: place.pane)
     }
 
     /// Go to a pane from a chat or a watch: the pane screen, over whatever shows.

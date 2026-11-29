@@ -285,68 +285,59 @@ class VigilWorkspaces {
     }
 
     /// Custom identities for PANES and TABS (label + emoji, display-only
-    /// aliases, the id≠label rule one level down). Keyed by pane daemon id
-    /// (tabs by "tab:" + their anchor pane id). A name lives ON THE THING
-    /// IT NAMES, in the registry, and nowhere else: it is written, moved,
-    /// buried and dropped by exactly the code that owns the pane, so it can
-    /// never be collected out from under a live one and a drag carries it
-    /// for free.
+    /// aliases, the id≠label rule one level down): a pane's by its daemon
+    /// id, a tab's by its own id (`Registry.Tab.id`). A name lives ON THE
+    /// THING IT NAMES, in the registry, and nowhere else: it is written,
+    /// moved, buried and dropped by exactly the code that owns the pane, so
+    /// it can never be collected out from under a live one and a drag
+    /// carries it for free.
     struct CustomIdentity: Codable, Equatable {
         var label: String?
         var emoji: String?
     }
 
-    func customIdentity(_ key: String) -> CustomIdentity? {
-        let wantsTab = key.hasPrefix("tab:")
-        let target = wantsTab ? String(key.dropFirst(4)) : key
+    /// A pane's own label and emoji, nil when it has neither.
+    func customIdentity(_ pane: String) -> CustomIdentity? {
+        guard let pane = registered(pane), pane.label != nil || pane.emoji != nil else { return nil }
+        return CustomIdentity(label: pane.label, emoji: pane.emoji)
+    }
+
+    /// The tab `id`, in a workspace or a burial.
+    func tab(_ id: String) -> Registry.Tab? {
         for session in workspaces.values.map({ $0 }) + graveyard.values.map({ $0 }) {
-            for tab in session.tabs {
-                if wantsTab {
-                    guard tab.paneIds.first == target else { continue }
-                    guard tab.label != nil || tab.emoji != nil else { return nil }
-                    return CustomIdentity(label: tab.label, emoji: tab.emoji)
-                }
-                for pane in tab.panes + (tab.dock?.panes ?? []) where pane.id == target {
-                    guard pane.label != nil || pane.emoji != nil else { return nil }
-                    return CustomIdentity(label: pane.label, emoji: pane.emoji)
-                }
-            }
+            if let tab = session.tabs.first(where: { $0.id == id }) { return tab }
         }
         return nil
     }
 
-    /// True when a workspace owns `key` and stored the identity.
+    /// The tab of a live workspace that holds the pane `pane`: how a
+    /// surface, or a command that names a tab by a pane of it, finds the
+    /// tab, which is known by its id from there on.
+    func tab(holding pane: String) -> Registry.Tab? {
+        guard let at = locate(pane), !at.buried else { return nil }
+        return workspaces[at.owner]!.tabs[at.tab]
+    }
+
+    /// True when a workspace owns the pane and stored the identity.
     @discardableResult
-    func setCustomIdentity(key: String, label: String?, emoji: String?) -> Bool {
-        let wantsTab = key.hasPrefix("tab:")
-        let target = wantsTab ? String(key.dropFirst(4)) : key
+    func setCustomIdentity(pane target: String, label: String?, emoji: String?) -> Bool {
         var landed = false
         for (name, session) in workspaces {
             var tabs = session.tabs
             var hit = false
             for index in tabs.indices {
-                // CONTAINS, not "is first": the anchor is the tab's stable
-                // handle, but requiring first position made a rename
-                // silently do nothing (Adrian, naming a tab '*-utils').
-                if wantsTab, tabs[index].paneIds.contains(target) {
-                    tabs[index].label = label
-                    tabs[index].emoji = emoji
+                for pindex in tabs[index].panes.indices where tabs[index].panes[pindex].id == target {
+                    tabs[index].panes[pindex].label = label
+                    tabs[index].panes[pindex].emoji = emoji
                     hit = true
-                } else if !wantsTab {
-                    for pindex in tabs[index].panes.indices
-                    where tabs[index].panes[pindex].id == target {
-                        tabs[index].panes[pindex].label = label
-                        tabs[index].panes[pindex].emoji = emoji
+                }
+                if var dock = tabs[index].dock {
+                    for dindex in dock.panes.indices where dock.panes[dindex].id == target {
+                        dock.panes[dindex].label = label
+                        dock.panes[dindex].emoji = emoji
                         hit = true
                     }
-                    if var dock = tabs[index].dock {
-                        for dindex in dock.panes.indices where dock.panes[dindex].id == target {
-                            dock.panes[dindex].label = label
-                            dock.panes[dindex].emoji = emoji
-                            hit = true
-                        }
-                        tabs[index].dock = dock
-                    }
+                    tabs[index].dock = dock
                 }
             }
             // Evaluate fully, THEN assign: an expression reading `workspaces`
@@ -358,14 +349,32 @@ class VigilWorkspaces {
         }
         // A name the user typed must never vanish quietly.
         if !landed {
-            registryLog.error("rename not stored: nothing owns it", ["key": key])
+            registryLog.error("rename not stored: nothing owns it", ["pane": target])
+        }
+        persist()
+        NotificationCenter.default.post(name: Self.stateDidChange, object: nil)
+        return landed
+    }
+
+    /// True when a workspace owns the tab `id` and stored the identity.
+    @discardableResult
+    func setTabIdentity(_ id: String, label: String?, emoji: String?) -> Bool {
+        var landed = false
+        for (name, session) in workspaces {
+            var tabs = session.tabs
+            guard let index = tabs.firstIndex(where: { $0.id == id }) else { continue }
+            tabs[index].label = label
+            tabs[index].emoji = emoji
+            workspaces[name]?.tabs = tabs
+            landed = true
+        }
+        if !landed {
+            registryLog.error("rename not stored: nothing owns it", ["tab": id])
         }
         persist()
         // A tab renamed anywhere (sidebar row, tab bar, ⌘-rename) repaints
         // every surface that shows it: one name, no drift.
-        if wantsTab {
-            for controller in TerminalController.all { syncTabTitle(controller) }
-        }
+        for controller in TerminalController.all { syncTabTitle(controller) }
         NotificationCenter.default.post(name: Self.stateDidChange, object: nil)
         return landed
     }
@@ -375,7 +384,9 @@ class VigilWorkspaces {
     /// what only a running app has (warm views, the float, attention).
     struct Workspace {
         let name: String
-        var label: String
+        var label: String { didSet { earlier = Registry.names(earlier, leaving: oldValue, for: label) } }
+        /// The names it had before (`Registry.Workspace.earlier`).
+        var earlier: [String]?
         /// The session's face: 1–3 emoji, display-only ornament (never
         /// identity, same rule as the label). nil = none.
         var emoji: String?
@@ -1326,8 +1337,7 @@ class VigilWorkspaces {
     func buryPane(_ pane: Registry.Pane, from owner: String, origin: Registry.Origin?) {
         var buried = Workspace(
             name: newWorkspaceId(),
-            label: pane.label ?? pane.title ?? paneProgram(pane.id)
-                ?? (pane.cwd as NSString).lastPathComponent,
+            label: paneName(pane),
             emoji: pane.emoji,
             cwd: pane.cwd)
         buried.tabs = [Registry.Tab(panes: [pane], layout: nil)]
@@ -1344,7 +1354,7 @@ class VigilWorkspaces {
         let cwd = tab.panes.first?.cwd ?? FileManager.default.homeDirectoryForCurrentUser.path
         var buried = Workspace(
             name: newWorkspaceId(),
-            label: tab.label ?? tab.panes.first.flatMap { $0.label ?? $0.title } ?? (cwd as NSString).lastPathComponent,
+            label: Directory.title(of: tab, home: NSHomeDirectory()),
             emoji: tab.emoji,
             cwd: cwd,
             held: held)
@@ -1471,10 +1481,10 @@ class VigilWorkspaces {
         refreshWorkspaceRevisions()
         persisting = false
         var entries = workspaces.values.map {
-            Registry.Workspace(name: $0.name, label: $0.label, emoji: $0.emoji, cwd: $0.cwd, tabs: $0.tabs, order: $0.order, keptOnTop: $0.keptOnTop, pinned: $0.pinned ? true : nil, sidebar: $0.sidebar, buriedUntil: nil, foreground: isForeground($0), layoutRevision: $0.layoutRevision, front: $0.front)
+            Registry.Workspace(name: $0.name, label: $0.label, emoji: $0.emoji, cwd: $0.cwd, tabs: $0.tabs, order: $0.order, keptOnTop: $0.keptOnTop, pinned: $0.pinned ? true : nil, sidebar: $0.sidebar, buriedUntil: nil, foreground: isForeground($0), layoutRevision: $0.layoutRevision, front: $0.front, earlier: $0.earlier)
         }
         entries += graveyard.values.map {
-            Registry.Workspace(name: $0.name, label: $0.label, emoji: $0.emoji, cwd: $0.cwd, tabs: $0.tabs, order: $0.order, keptOnTop: $0.keptOnTop, pinned: $0.pinned ? true : nil, sidebar: $0.sidebar, buriedUntil: graveyardDeadlines[$0.name], foreground: false, layoutRevision: $0.layoutRevision, buriedFrom: $0.buriedFrom, movedTo: $0.movedTo, moveRevisions: $0.moveRevisions, moveTranscripts: $0.moveTranscripts, moveCheckpoint: $0.moveCheckpoint, closing: $0.closing)
+            Registry.Workspace(name: $0.name, label: $0.label, emoji: $0.emoji, cwd: $0.cwd, tabs: $0.tabs, order: $0.order, keptOnTop: $0.keptOnTop, pinned: $0.pinned ? true : nil, sidebar: $0.sidebar, buriedUntil: graveyardDeadlines[$0.name], foreground: false, layoutRevision: $0.layoutRevision, buriedFrom: $0.buriedFrom, movedTo: $0.movedTo, moveRevisions: $0.moveRevisions, moveTranscripts: $0.moveTranscripts, moveCheckpoint: $0.moveCheckpoint, closing: $0.closing, earlier: $0.earlier)
         }
         let claims = offlineContinuations()
         if !claims.isEmpty {
@@ -1817,6 +1827,7 @@ class VigilWorkspaces {
             session.layoutShape = VigilSessionControl.revision(session.tabs)
             session.keptOnTop = entry.keptOnTop ?? false
             session.pinned = entry.pinned ?? false
+            session.earlier = entry.earlier
             session.sidebar = entry.sidebar
             session.foreground = entry.foreground ?? false
             session.front = entry.front

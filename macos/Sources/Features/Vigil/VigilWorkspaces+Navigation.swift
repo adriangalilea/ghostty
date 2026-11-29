@@ -522,16 +522,17 @@ extension VigilWorkspaces {
             return Reply(id: request.id, ok: true, code: "committed", message: message,
                          revision: workspaces[request.session]?.layoutRevision, session: request.session)
         }
-        let holds = { (pane: String) in session.tabs.contains { $0.members.contains { $0.id == pane } } }
         switch request.operation {
         case "rename":
             switch request.part {
             case nil:
                 rename(name: request.session, label: request.label ?? request.session, emoji: request.emoji)
             case .tab?, .pane?:
-                guard holds(request.anchor),
+                // The command names a tab by a pane of it; the tab is
+                // renamed by its id.
+                guard let tab = session.tabs.first(where: { $0.paneIds.contains(request.anchor) }),
                       request.part == .tab
-                        ? setCustomIdentity(key: "tab:" + request.anchor, label: request.label, emoji: request.emoji)
+                        ? setTabIdentity(tab.id, label: request.label, emoji: request.emoji)
                         : namePane(request.anchor, label: request.label, emoji: request.emoji) else {
                     return .failure(request, "not_found", "That pane is no longer in this workspace on its Mac.")
                 }
@@ -725,16 +726,9 @@ extension VigilWorkspaces {
             }
             let old = workspaces[source]!
             let name = newWorkspaceId()
-            // Its name and face: the tab's own, else the drag-out's lineage
-            // label and the workspace's face.
-            var label = tab.label
-            if label == nil {
-                var ordinal = 2
-                let taken = Set(workspaces.values.map(\.label))
-                while taken.contains("\(old.label) \(ordinal)") { ordinal += 1 }
-                label = "\(old.label) \(ordinal)"
-            }
-            var made = Workspace(name: name, label: label!, cwd: tab.panes.first?.cwd ?? old.cwd)
+            // Its name and face: the tab's own, else a name of its own as
+            // any new workspace gets, and the workspace's face.
+            var made = Workspace(name: name, label: tab.label ?? Self.randomName(), cwd: tab.panes.first?.cwd ?? old.cwd)
             made.emoji = tab.emoji ?? old.emoji
             workspaces[name] = made
             moveTab(anchor: request.anchor, from: source, to: name)

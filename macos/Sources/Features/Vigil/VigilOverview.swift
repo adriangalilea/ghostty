@@ -43,8 +43,7 @@ class VigilOverview: NSObject {
         // card IS mid-showing, and a freshly born session has no frozen
         // snapshot to fall back on.
         manager.refreshThumbnails()
-        var entries = manager.workspaces.values
-            .sorted { ($0.order, $0.label) < ($1.order, $1.label) }
+        var entries = manager.ordered
             .map { session -> OverviewEntry in
                 OverviewEntry(
                     kind: .window,

@@ -33,18 +33,18 @@ extension VigilWorkspaces {
         // remote rows'.
         if let (device, remote) = VigilRemote.shared.session(name) {
             let tab = (remote.tabs ?? []).first { !Set($0.paneIds).isDisjoint(with: ids) }
-            let anchor = tab.flatMap { $0.panes.first?.id ?? $0.dock?.panes.first?.id }
             return ActiveChain(
                 session: name,
-                tab: anchor.map { Self.tabRowId(name, anchor: VigilRemote.compositeId(device, $0)) },
+                tab: tab.map { Self.tabRowId(name, tab: $0.id) },
                 pane: front.focusedSurface?.vigilAttachId.map { VigilRemote.compositeId(device, $0) })
         }
         guard let session = workspaces[name] else { return nil }
+        // The window's tab is found by the panes it shows, and named by its
+        // id from there on.
         let tab = session.tabs.first { !Set($0.paneIds).isDisjoint(with: ids) }
-        let anchor = tab.flatMap { $0.panes.first?.id ?? $0.dock?.panes.first?.id }
         return ActiveChain(
             session: name,
-            tab: anchor.map { Self.tabRowId(name, anchor: $0) },
+            tab: tab.map { Self.tabRowId(name, tab: $0.id) },
             pane: front.focusedSurface?.vigilAttachId)
     }
 

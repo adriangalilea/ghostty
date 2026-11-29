@@ -79,10 +79,23 @@ extension VigilWorkspaces {
         Self.program(facts, pane)
     }
 
-    /// What this Mac knows of one of its panes, in the directory's own shape
-    /// (`Directory.Facts`, what the host's directory says of it), so the
-    /// sidebar names its rows by the very rule the phone and a remote
-    /// sidebar apply to the same pane (`Directory.titles`).
+    /// A pane of this Mac as its sidebar row names it, worked out now: the
+    /// one rule (`Registry.Pane.ownName`) over the facts the row is built
+    /// from (`directoryFacts`: its tree, its tty's foreground, its title,
+    /// its glance). For what needs the name outside a built row: a burial's
+    /// label, a move's question.
+    func paneName(_ pane: Registry.Pane) -> String {
+        let glance = facts.files["state/\(pane.id).glance"].flatMap { try? JSONDecoder().decode(PaneGlance.self, from: $0.data) }
+        return pane.ownName(Self.directoryFacts(facts, pane.id, glance: glance, ended: nil, conflict: nil), home: NSHomeDirectory())
+    }
+
+    /// The workspaces in the order every list of them shows (`Directory.rank`).
+    var ordered: [Workspace] {
+        workspaces.values.sorted {
+            Directory.rank(order: $0.order, label: $0.label, name: $0.name) < Directory.rank(order: $1.order, label: $1.label, name: $1.name)
+        }
+    }
+
     /// The pane's spec is on disk: its daemon runs, is starting, or died
     /// with the machine (only a deliberate end removes it).
     nonisolated static func specExists(_ pane: String) -> Bool {

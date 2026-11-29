@@ -537,7 +537,7 @@ extension VigilWorkspaces {
     /// session came from this path). False only when no workspace exists.
     func reopen() -> Bool {
         let displayed = recent.first { workspaces[$0] != nil }
-            ?? workspaces.values.sorted { ($0.order, $0.label) < ($1.order, $1.label) }.first?.name
+            ?? ordered.first?.name
         guard let name = successor(excluding: "") ?? displayed else { return false }
         lifecycleLog.info("reopened with no live window", ["workspace": name])
         open(name: name)
