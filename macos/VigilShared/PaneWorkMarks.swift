@@ -165,7 +165,7 @@ struct PaneProblemsMark: View {
                     status: feedback.receipt(other)?.status.text ?? other.subject.note?.said ?? other.subject.state?.rawValue.capitalized ?? "Unknown") {
                     switch other.subject.face {
                     case .emoji(let emoji): Text(emoji)
-                    case .agent(let agent): AgentMark(agent: agent, size: 15, tint: nil)
+                    case .agent(let agent): PaneAgentMark(agent: agent, size: 15)
                     case .plain: Image(systemName: "terminal")
                     }
                 }

@@ -1107,8 +1107,8 @@ struct VigilSidebarView: View {
                 // No emoji of its own: its agent's mark when one runs in it
                 // (VigilWire's `PaneFace`, the phone's rule too), else the
                 // glyph of where it sits.
-                if case .agent(let agent) = PaneFace.of(emoji: nil, program: pane.program), AgentMark.knows(agent) {
-                    AgentMark(agent: agent, size: 11 * scale, tint: pane.member?.tint)
+                if case .agent(let agent) = PaneFace.of(emoji: nil, program: pane.program), PaneAgentMark.knows(agent) {
+                    PaneAgentMark(agent: agent, size: 11 * scale, tint: pane.member?.tint)
                 } else {
                     Image(systemName: pane.isDock ? "sidebar.right" : "terminal")
                         .font(.system(size: 8 * scale))

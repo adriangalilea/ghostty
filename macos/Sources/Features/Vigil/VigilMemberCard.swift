@@ -45,8 +45,8 @@ enum VigilMemberCard {
                         // else its agent's mark in its member's tint.
                         if let emoji = pane.emoji {
                             Text(emoji)
-                        } else if case .agent(let agent) = PaneFace.of(emoji: nil, program: pane.program), AgentMark.knows(agent) {
-                            AgentMark(agent: agent, size: 15, tint: pane.member?.tint)
+                        } else if case .agent(let agent) = PaneFace.of(emoji: nil, program: pane.program), PaneAgentMark.knows(agent) {
+                            PaneAgentMark(agent: agent, size: 15, tint: pane.member?.tint)
                         }
                         Text(Self.name(pane: pane)).font(.headline)
                         Spacer()

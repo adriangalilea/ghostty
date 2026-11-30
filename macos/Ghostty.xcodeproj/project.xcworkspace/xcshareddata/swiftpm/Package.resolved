@@ -77,8 +77,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/adriangalilea/swift-utils",
       "state" : {
-        "revision" : "558716a23d27564d2f91ccae54bf765f54522b2a",
-        "version" : "0.113.17"
+        "revision" : "656100da0c373655ee6fd9fb2a4b4bb10611f091",
+        "version" : "0.113.19"
       }
     }
   ],

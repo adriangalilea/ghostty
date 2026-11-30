@@ -916,8 +916,8 @@ struct MoveDialog: View {
     private func pane(_ line: Move.Line) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Group {
-                if let agent = line.agent, AgentMark.knows(agent) {
-                    AgentMark(agent: agent, size: 12)
+                if let agent = line.agent, PaneAgentMark.knows(agent) {
+                    PaneAgentMark(agent: agent, size: 12)
                 } else {
                     Image(systemName: "terminal").font(.system(size: 10)).foregroundStyle(.secondary)
                 }

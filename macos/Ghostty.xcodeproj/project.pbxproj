@@ -83,6 +83,8 @@
 		0DAA1111000000000000E161 /* VigilActivity in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E160 /* VigilActivity */; };
 		0DAA1111000000000000E163 /* AuthzGlance in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E162 /* AuthzGlance */; };
 		0DAA1111000000000000E153 /* Syntax in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E152 /* Syntax */; };
+		0DAA1111000000000000E171 /* AgentMarks in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E170 /* AgentMarks */; };
+		0DAA1111000000000000E173 /* AgentMarks in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E172 /* AgentMarks */; };
 		0DAA1111000000000000E0A1 /* MachineStates in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E0A0 /* MachineStates */; };
 		0DAA1111000000000000E0A3 /* MachineStateViews in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E0A2 /* MachineStateViews */; };
 /* End PBXBuildFile section */
@@ -305,6 +307,7 @@
 				0DAA1111000000000000E0B1 /* MarkdownEditing in Frameworks */,
 				0DAA1111000000000000E141 /* MarkdownText in Frameworks */,
 				0DAA1111000000000000E151 /* Syntax in Frameworks */,
+				0DAA1111000000000000E171 /* AgentMarks in Frameworks */,
 				0DAA1111000000000000E161 /* VigilActivity in Frameworks */,
 				0DAA1111000000000000E163 /* AuthzGlance in Frameworks */,
 				0DAA1111000000000000E0A1 /* MachineStates in Frameworks */,
@@ -336,6 +339,7 @@
 				0DAA1111000000000000E091 /* GitViews in Frameworks */,
 				0DAA1111000000000000E0B3 /* MarkdownEditing in Frameworks */,
 				0DAA1111000000000000E153 /* Syntax in Frameworks */,
+				0DAA1111000000000000E173 /* AgentMarks in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -551,6 +555,7 @@
 				0DAA1111000000000000E0B0 /* MarkdownEditing */,
 				0DAA1111000000000000E140 /* MarkdownText */,
 				0DAA1111000000000000E150 /* Syntax */,
+				0DAA1111000000000000E170 /* AgentMarks */,
 				0DAA1111000000000000E160 /* VigilActivity */,
 				0DAA1111000000000000E162 /* AuthzGlance */,
 				0DAA1111000000000000E0A0 /* MachineStates */,
@@ -599,6 +604,7 @@
 				0DAA1111000000000000E090 /* GitViews */,
 				0DAA1111000000000000E0B2 /* MarkdownEditing */,
 				0DAA1111000000000000E152 /* Syntax */,
+				0DAA1111000000000000E172 /* AgentMarks */,
 			);
 			productName = "Ghostty-iOS";
 			productReference = A5D4499D2B53AE7B000F5B83 /* Ghostty-iOS.app */;
@@ -2069,6 +2075,8 @@
 		0DAA1111000000000000E160 /* VigilActivity */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000001A1 /* XCLocalSwiftPackageReference harness */; productName = VigilActivity; };
 		0DAA1111000000000000E162 /* AuthzGlance */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000002A1; productName = AuthzGlance; };
 		0DAA1111000000000000E152 /* Syntax */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = Syntax; };
+		0DAA1111000000000000E170 /* AgentMarks */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = AgentMarks; };
+		0DAA1111000000000000E172 /* AgentMarks */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = AgentMarks; };
 		0DAA1111000000000000E0A0 /* MachineStates */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = MachineStates; };
 		0DAA1111000000000000E0A2 /* MachineStateViews */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = MachineStateViews; };
 /* End XCSwiftPackageProductDependency section */
