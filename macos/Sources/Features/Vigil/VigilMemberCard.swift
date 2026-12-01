@@ -55,6 +55,11 @@ enum VigilMemberCard {
                                 .foregroundStyle(.secondary).textSelection(.enabled)
                         }
                     }
+                    // The more names the person gave it, each reaching it by `@`.
+                    if let also = pane.member?.also, !also.isEmpty {
+                        Text("also " + also.map { "@" + Identity.fold($0) }.joined(separator: ", "))
+                            .font(.system(.callout, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                     if let ref = pane.conversationRef {
                         let remote = VigilRemote.split(pane.id)?.device
                         let home = remote.flatMap { VigilRemote.shared.host($0)?.name } ?? (remote == nil ? "This Mac" : "The pane’s Mac")
