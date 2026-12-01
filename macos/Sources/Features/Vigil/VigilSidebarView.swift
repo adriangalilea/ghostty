@@ -1301,6 +1301,12 @@ struct VigilSidebarView: View {
                 .lineLimit(1)
                 .help("\(pane.title) is here now. \(before) was here before, and keeps that name. Name this agent from its menu.")
         }
+        // The more names the person gave it, each reaching it by `@`.
+        if let also = pane.member?.also, !also.isEmpty {
+            let names = also.map { "@" + Identity.fold($0) }
+            Text(names.joined(separator: " ")).font(.system(size: 9 * scale, design: .monospaced)).foregroundStyle(.secondary)
+                .lineLimit(1).help("Also reached as " + names.joined(separator: ", "))
+        }
         if let account = pane.resumeMenu?.accountLabel(current: pane.account) ?? pane.account {
             Text(account).font(.system(size: 9 * scale)).foregroundStyle(.secondary)
                 .lineLimit(1).help("Agent account: \(account)")
