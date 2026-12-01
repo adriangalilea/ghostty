@@ -283,7 +283,7 @@ extension VigilWorkspaces {
             }
             bear(entry, in: at.owner, why: why)
             return .accepted
-        case .ended(let end) where end.clean && !asked && unanswered(end, in: pane):
+        case .ended(let end) where end.closes && !asked && unanswered(end, in: pane):
             closeFinished([pane])
             return .accepted
         case .ended, .lost:
@@ -445,7 +445,7 @@ extension VigilWorkspaces {
                 openAsked.remove(pane)
                 note(pane, nil)
                 redial([pane])
-            case .ended(let end) where end.clean && !openAsked.contains(pane) && said[pane] == nil && unanswered(end, in: pane):
+            case .ended(let end) where end.closes && !openAsked.contains(pane) && said[pane] == nil && unanswered(end, in: pane):
                 // Born and over already (a one-shot command). Never the end
                 // of the run before, standing because this birth was
                 // refused: that one says why below.
@@ -688,7 +688,7 @@ extension VigilWorkspaces {
                 closed = false
                 let owned = ownedPaneIds(session)
                 let ends = owned.sorted().compactMap { id -> (id: String, end: PaneEnd)? in
-                    guard !births.contains(id), !openAsked.contains(id), let end = Self.endOnDisk(id), end.clean,
+                    guard !births.contains(id), !openAsked.contains(id), let end = Self.endOnDisk(id), end.closes,
                           // An end the person already answered by opening
                           // the pane again closes it no more.
                           unanswered(end, in: id) else { return nil }
