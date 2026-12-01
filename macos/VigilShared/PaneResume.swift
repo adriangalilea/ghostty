@@ -286,9 +286,12 @@ extension View {
     /// what became of what was sent, followed live from the row (`live`)
     /// until it is done, refused or cancelled.
     func paneResumeFeedback(row: String, receipt: Binding<PaneResumeReceipt?>, live: PaneResumeLive?) -> some View {
-        inkPopover(isPresented: Binding(get: { receipt.wrappedValue?.row == row }, set: { shown in
+        // The accounts are rows, a gap in from the panel's edge; the question
+        // and the notice are cards, each the panel's whole body.
+        let rows = receipt.wrappedValue.flatMap { $0.row == row ? $0.picking : nil } != nil
+        return inkPopover(isPresented: Binding(get: { receipt.wrappedValue?.row == row }, set: { shown in
             if !shown, receipt.wrappedValue?.row == row { receipt.wrappedValue = nil }
-        })) {
+        }), attachment: rows ? .flush : .arrow()) {
             if let result = receipt.wrappedValue {
                 if let facts = result.picking, let choose = result.choose {
                     AccountPicker(facts: facts, choose: choose)
@@ -305,7 +308,6 @@ extension View {
                     ) { answer in
                         if answer == "resume" { confirm() } else { receipt.wrappedValue = nil }
                     }
-                    .padding(.inkGap)
                 } else {
                     let notice = result.notice(live)
                     let acts = result.actions(live) { receipt.wrappedValue = nil }
