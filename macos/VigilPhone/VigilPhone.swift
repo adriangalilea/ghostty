@@ -554,6 +554,7 @@ final class VigilPhone: ObservableObject {
         /// How a pin of this row is named to its Mac
         /// (`WorkspaceCommand.Request.pin`); nil for a Mac's own row.
         var pin: PinTarget?
+        var tabID: String?
         /// The pane a new tab or split made from this row stands beside (a
         /// workspace's: its last tab's first pane, so a new tab goes last;
         /// a tab's: its first pane; a pane's: itself). nil for a dock
@@ -917,6 +918,24 @@ final class VigilPhone: ObservableObject {
         return try JSONDecoder().decode(PaneParking.Status.self, from: data)
     }
 
+    func parkGroup(_ action: PaneParking.Group.Action, host: Host, node: Node) {
+        let title = action == .park ? "Park all" : "Wake all"
+        guard let target = node.pin, node.kind == .workspace || node.kind == .tab && node.tabID != nil else {
+            failure = .init(title: title, message: "This tab is no longer available.")
+            return
+        }
+        let open = Open.parkGroup(.init(workspace: target.workspace, tab: node.tabID, action: action))
+        Task {
+            do {
+                guard let pairing = host.pairing, hosts.contains(where: { $0.id == host.id && $0.pairing == pairing }) else {
+                    throw WireError.unpaired
+                }
+                let data = try await VigilLink.call(linked(), device: host.id, open)
+                failure = .init(title: title, message: String(decoding: data, as: UTF8.self))
+            } catch { failure = .init(title: title, message: VigilLink.reason(error)) }
+        }
+    }
+
     func choosePark(_ action: PaneParking.Action, ref: PaneRef, expecting: PaneParking.Status?, conversation: ConversationRef?, instance: String?) {
         Task {
             do {
@@ -1148,6 +1167,7 @@ final class VigilPhone: ObservableObject {
                         var tab = Node(id: "\(sid)/\(t.id)", kind: .tab, title: dir.title(of: t), emoji: t.emoji,
                                        pinned: t.pinned == true,
                                        pin: first.map { PinTarget(workspace: s.name, anchor: $0, part: .tab) },
+                                       tabID: t.id,
                                        anchor: t.panes.first?.id)
                         tab.children = all.map(paneNode)
                         sess.children.append(tab)

@@ -853,6 +853,7 @@ struct VigilSidebarView: View {
                         }
                     } label: { Label("Merge Into", systemImage: "arrow.triangle.merge") }
                 }
+                parkMenu(nil, home: home, group: { runParkGroup($0, home: home, tab: nil) })
                 Divider()
                 Button(role: .destructive) {
                     VigilWorkspaces.shared.killRow(home, label: row.label)
@@ -955,7 +956,7 @@ struct VigilSidebarView: View {
                     // A tab can move alone, from any Mac.
                     moveItem(home, anchor: anchor, part: .tab)
                 }
-                if tab.panes.count == 1, let pane = tab.panes.first { parkMenu(pane, home: home) }
+                parkMenu(tab.panes.count == 1 ? tab.panes.first : nil, home: home, group: { runParkGroup($0, home: home, tab: tab.tab) })
                 Divider()
                 Button(role: .destructive) {
                     VigilWorkspaces.shared.closeTabFromSidebar(
@@ -1351,9 +1352,29 @@ struct VigilSidebarView: View {
         }
     }
 
-    @ViewBuilder private func parkMenu(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome) -> some View {
-        let there = pane.paneId ?? home.there(pane.id)
-        PaneParkMenu(standing: pane.parking, live: pane.liveConversation != nil && pane.resumeMenu != nil, policy: pane.parkPolicy) { choice in
+    private func runParkGroup(_ action: PaneParking.Group.Action, home: VigilWorkspaces.RowHome, tab: String?) {
+        let open = Open.parkGroup(.init(workspace: home.workspace, tab: tab, action: action))
+        let window = model.hostController?.window
+        Task {
+            let alert = NSAlert()
+            alert.messageText = action == .park ? "Park all" : "Wake all"
+            do {
+                let data = try await Task.detached {
+                    let hub = Local.Client(socket: VigilPaths.hub)
+                    return try home.device.map { try hub.call(device: $0, open) } ?? hub.here(open)
+                }.value
+                alert.informativeText = String(decoding: data, as: UTF8.self)
+            } catch { alert.informativeText = ParkChoice.reason(error) }
+            if let window { _ = await alert.beginSheetModal(for: window) }
+        }
+    }
+
+    @ViewBuilder private func parkMenu(_ pane: VigilWorkspaces.SidebarPane?, home: VigilWorkspaces.RowHome,
+                                       group: ((PaneParking.Group.Action) -> Void)? = nil) -> some View {
+        PaneParkMenu(standing: pane?.parking, live: pane?.liveConversation != nil && pane?.resumeMenu != nil,
+                     policy: pane?.parkPolicy, group: group) { choice in
+            guard let pane else { return }
+            let there = pane.paneId ?? home.there(pane.id)
             VigilWorkspaces.parkFromRow(choice, pane: there, on: home.device, expecting: pane.parking,
                                         conversation: pane.liveConversation, instance: pane.resumeMenu?.instance, window: model.hostController?.window)
         }

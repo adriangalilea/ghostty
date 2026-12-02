@@ -79,12 +79,20 @@ struct PaneParkMenu: View {
     let standing: PaneParking.Status?
     let live: Bool
     let policy: PaneParking.Policy?
+    var group: ((PaneParking.Group.Action) -> Void)? = nil
     let choose: (PaneParking.Action) -> Void
 
     var body: some View {
-        if standing != nil || live {
+        if standing != nil || live || group != nil {
             Section {
-                Menu { actions } label: { Label("Park", systemImage: "moon") }
+                Menu {
+                    if standing != nil || live { actions }
+                    if let group {
+                        if standing != nil || live { Divider() }
+                        Button("Park all…") { group(.park) }
+                        Button("Wake all…") { group(.wake) }
+                    }
+                } label: { Label("Park", systemImage: "moon") }
             }
         }
     }

@@ -181,7 +181,7 @@ extension Ghostty {
                 // vigil: an agent pane shows a toggle to its conversation,
                 // or the conversation over its terminal (VigilPaneConversation).
                 VigilPaneFace(surfaceView: surfaceView, ground: ghostty.config.backgroundColor,
-                              face: face, shown: row.flatMap { faces.agents[$0]?.shown })
+                              face: face, agent: row.flatMap { faces.agents[$0] })
 
                 // If we're part of a split view and don't have focus, we put a semi-transparent
                 // rectangle above our view to make it look unfocused. We include the last

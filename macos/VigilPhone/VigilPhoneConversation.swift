@@ -65,13 +65,13 @@ struct PhoneConversationView: View {
             shown: phone.directories[ref.host.id]?.panes[ref.pane]?.shown,
             ground: scheme == .dark ? Color(VigilTheme.background) : Color(.systemBackground),
             keyboard: ConversationKeyboard(up: keyboard.inset > 0, lift: keyboard.aboveSafeArea),
-            readOnly: phone.node(for: ref)?.glance?.parking?.holdsTerminalInput == true,
+            parking: phone.node(for: ref)?.glance?.parking,
             showTerminal: showTerminal)
         // An activity's Reply: the box takes the keyboard.
         .onReceive(phone.$typeInto) { asked in
             guard asked == ref else { return }
             phone.typeInto = nil
-            conversation.askReply()
+            if phone.node(for: ref)?.glance?.parking?.holdsTerminalInput != true { conversation.askReply() }
         }
     }
 }
