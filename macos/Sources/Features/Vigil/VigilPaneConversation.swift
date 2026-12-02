@@ -42,7 +42,6 @@ final class VigilPaneFaces: ObservableObject {
     private var conversations: [String: (model: Conversation, views: Int)] = [:]
     /// Only the viewport where the person pressed the switch takes focus.
     private weak var focusAfterSwitch: Ghostty.SurfaceView?
-    private var observer: NSObjectProtocol?
     private var pending = false
 
     private init() {
@@ -55,9 +54,7 @@ final class VigilPaneFaces: ObservableObject {
             .union(workspaces.graveyard.values.flatMap { $0.tabs.flatMap(\.paneIds) })
         conversationsShown = kept.filter { VigilRemote.split($0) != nil || listed.contains($0) }
         if conversationsShown != kept { UserDefaults.standard.set(Array(conversationsShown).sorted(), forKey: Self.conversationsKey) }
-        observer = NotificationCenter.default.addObserver(forName: VigilWorkspaces.stateDidChange, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { VigilPaneFaces.shared.refreshSoon() }
-        }
+        VigilWorkspaces.onPresenceInputs { [weak self] in self?.refreshSoon() }
         refresh()
     }
 
@@ -110,7 +107,12 @@ final class VigilPaneFaces: ObservableObject {
         var drafts = parkDrafts
         var viewed = Set<String>()
         let hosts = Dictionary(VigilRemote.shared.hosts.map { ($0.device, $0) }, uniquingKeysWith: { a, _ in a })
-        for view in Ghostty.SurfaceView.vigilAttachSurfaces.allObjects {
+        let surfaces = Ghostty.SurfaceView.vigilAttachSurfaces.allObjects
+        let visible = Set(surfaces.compactMap { view in
+            guard view.window?.occlusionState.contains(.visible) == true, !view.isHiddenOrHasHiddenAncestor else { return nil as String? }
+            return Self.row(of: view)
+        })
+        for view in surfaces {
             guard let id = view.vigilAttachId, let row = Self.row(of: view), viewed.insert(row).inserted else { continue }
             let facts: Directory.Facts?
             let reachable: Bool
@@ -128,7 +130,8 @@ final class VigilPaneFaces: ObservableObject {
             for draft in held { draft.observe(draft.id.pairing == pairing ? facts : nil, reachable: reachable) }
             held.removeAll { $0.finished }
             drafts[row] = held.isEmpty ? nil : held
-            if let conversation = facts?.meaning?.conversation {
+            if let conversation = facts?.displayedConversation?.conversation,
+               facts?.glance?.parking?.holdsTerminalInput != true || visible.contains(row) {
                 next[row] = Agent(conversation: conversation, shown: facts?.shown)
             }
         }
@@ -336,7 +339,8 @@ private struct VigilPaneConversationView: View {
         ZStack {
             ground
             if let conversation {
-                ConversationView(conversation: conversation, shown: shown, ground: ground) {
+                ConversationView(conversation: conversation, shown: shown, ground: ground,
+                                 readOnly: VigilPaneFaces.shared.parkDrafts[row]?.contains { $0.standing?.holdsTerminalInput == true } == true) {
                     VigilPaneFaces.shared.show(.terminal, in: surfaceView)
                 }
             }

@@ -569,7 +569,7 @@ final class VigilPhone: ObservableObject {
         /// The dots this node shows when collapsed (`PaneDot.cluster`, the
         /// Mac sidebar's rule), its own dot for a pane.
         var cluster: [PaneDot] {
-            PaneDot.cluster(leaves.filter(\.alive).flatMap { $0.foldedDots.isEmpty ? [.state(.idle)] : $0.foldedDots })
+            PaneDot.cluster(leaves.filter { $0.alive || $0.glance?.parking != nil }.flatMap { $0.foldedDots.isEmpty ? [.state(.idle)] : $0.foldedDots })
         }
 
         /// Every pane node under this one.
@@ -917,12 +917,11 @@ final class VigilPhone: ObservableObject {
         return try JSONDecoder().decode(PaneParking.Status.self, from: data)
     }
 
-    func choosePark(_ choice: ParkChoice, ref: PaneRef, expecting: PaneParking.Status?, conversation: ConversationRef?, instance: String?) {
+    func choosePark(_ action: PaneParking.Action, ref: PaneRef, expecting: PaneParking.Status?, conversation: ConversationRef?, instance: String?) {
         Task {
             do {
                 let current = try await park(ref, action: .status)
                 try ParkChoice.reviewed(current, expecting: expecting, conversation: conversation, instance: instance)
-                let action = try choice.action(for: current)
                 if let copy = ParkConfirmationText(action, status: current) {
                     parkConfirmation = .init(action: action, pane: ref, status: current, copy: copy)
                 } else {
@@ -1125,8 +1124,8 @@ final class VigilPhone: ObservableObject {
                                 ended: alive ? nil : truth?.abnormalEnd,
                                 conflict: truth?.conflict,
                                 continuation: s.offlineContinuations?[p.id],
-                                agent: alive && Program.runsAgent(truth?.tree ?? []),
-                                face: PaneFace.of(emoji: p.emoji, program: alive ? Program.agent(in: truth?.tree ?? []) : nil),
+                                agent: truth?.displayedConversation?.conversation != nil || alive && Program.runsAgent(truth?.tree ?? []),
+                                face: PaneFace.of(emoji: p.emoji, program: truth?.displayedConversation?.agent ?? (alive ? Program.agent(in: truth?.tree ?? []) : nil)),
                                 glance: parking != nil ? truth?.glance : (alive ? truth?.meaning : nil),
                                 liveProblems: truth?.liveProblems ?? [],
                                 restartRecovery: truth?.glance?.isRestartRecovery == true ? truth?.glance : nil,

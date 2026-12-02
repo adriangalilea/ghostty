@@ -206,8 +206,8 @@ extension Ghostty {
                 // Keep drafts on this pane while the original conversation reopens.
                 if !drafts.isEmpty {
                     VStack(alignment: .leading) {
-                        ForEach(drafts) { VigilParkedPane(draft: $0, surface: surfaceView) }
                         Spacer()
+                        ForEach(drafts) { VigilParkedPane(draft: $0, surface: surfaceView) }
                     }.padding(6)
                 } else if let note = surfaceView.vigilNote {
                     VStack {

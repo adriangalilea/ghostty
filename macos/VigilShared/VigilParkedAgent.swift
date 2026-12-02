@@ -1,11 +1,8 @@
 import SwiftUI
 import VigilWire
 
-/// Both apps fetch current policy only when the person opens this choice.
-/// This keeps credential and activity reads out of sidebar updates.
+/// Both apps recheck the selected conversation at its home before acting.
 enum ParkChoice {
-    case command(PaneParking.Action)
-    case policy
 
     static func reason(_ error: Error) -> String {
         switch error {
@@ -14,16 +11,6 @@ enum ParkChoice {
         case WireError.unpaired: return "This device is no longer paired with the pane’s Mac."
         case is DecodingError, WireError.invalid: return "Vigil could not read the reply. Check the pane before trying again."
         default: return "Vigil could not confirm the action. Check the pane and try again."
-        }
-    }
-
-    func action(for status: PaneParking.Status) throws -> PaneParking.Action {
-        switch self {
-        case .command(let action): return action
-        case .policy:
-            if status.automaticEnabled { return .keepRunning }
-            guard status.phase == .live else { throw WireError.refused("Automatic parking can be enabled when this conversation is running.") }
-            return .automatic
         }
     }
 
@@ -81,7 +68,7 @@ extension PaneParking.Status {
         if recoveryAvailable { return ("Recover saved conversation…", .wake) }
         switch phase {
         case .requested where !forced: return ("Cancel Park", .cancel)
-        case .parked: return ("Wake agent", .wake)
+        case .parked: return ("Wake", .wake)
         case .waking: return ("Retry wake", .wake)
         default: return nil
         }
@@ -91,19 +78,37 @@ extension PaneParking.Status {
 struct PaneParkMenu: View {
     let standing: PaneParking.Status?
     let live: Bool
-    let choose: (ParkChoice) -> Void
+    let policy: PaneParking.Policy?
+    let choose: (PaneParking.Action) -> Void
 
     var body: some View {
-        if let standing {
-            if let control = standing.primaryControl {
-                Button(control.title) { choose(.command(control.action)) }
-            } else if standing.phase == .requested { Text("Waiting for agent to stop") }
-        } else if live {
-            Button("Park on next quit") { choose(.command(.request)) }
-            Button("Park now…", role: .destructive) { choose(.command(.force)) }
+        if standing != nil || live {
+            Section {
+                Menu { actions } label: { Label("Park", systemImage: "moon") }
+            }
         }
-        if standing?.automaticEnabled == true || standing == nil && live {
-            Button("Automatic parking…") { choose(.policy) }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if let status = standing, status.holdsTerminalInput {
+            if let control = status.primaryControl { Button(control.title) { choose(control.action) } }
+            Button("Take control of the terminal…") { choose(.reclaim) }
+        } else {
+            Button("Park now…") { choose(.force) }.disabled(standing?.phase == .requested)
+            let quitExplanation = "Quitting the agent keeps its conversation and pane to wake later, instead of ending it."
+            Toggle("Park when I quit it", isOn: Binding(
+                get: { standing?.phase == .requested && standing?.forced == false },
+                set: { choose($0 ? .request : .cancel) }))
+                .disabled(standing?.forced == true)
+                .help(quitExplanation)
+            #if os(iOS)
+            Text(quitExplanation).font(.caption)
+            #endif
+            let reason = policy == nil ? "Waiting for this pane’s Mac." : policy?.unavailable
+            Toggle("Park automatically when memory runs low", isOn: Binding(
+                get: { policy?.enrolled == true }, set: { choose($0 ? .automatic : .keepRunning) }))
+                .disabled(reason != nil || standing?.forced == true)
+            if let reason { Text(reason).font(.caption) }
         }
     }
 }
@@ -204,6 +209,7 @@ struct PaneParkComposer<Editor: View>: View {
     let choose: (PaneParking.Action, PaneParking.Status) -> Void
     let copy: (String) -> Void
     @ViewBuilder let editor: () -> Editor
+    @State private var composing = false
 
     private var title: String {
         switch draft.standing?.phase {
@@ -215,16 +221,26 @@ struct PaneParkComposer<Editor: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: draft.standing?.phase == .waking ? "sunrise" : "moon.zzz")
-            if let status = draft.standing {
-                Text(status.said).font(.caption)
-                ViewThatFits(in: .horizontal) {
-                    HStack { controls(status) }
-                    VStack(alignment: .leading) { controls(status) }
-                }.disabled(draft.busy)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Label(title, systemImage: draft.standing?.phase == .waking ? "sunrise" : "moon.zzz")
+                    .font(.caption.weight(.semibold))
+                if let status = draft.standing {
+                    controls(status)
+                    if status.holdsTerminalInput && !composing && draft.words.isEmpty {
+                        Button { composing = true } label: { Label("Write", systemImage: "square.and.pencil") }
+                    }
+                }
             }
-            if draft.standing?.holdsTerminalInput != false { editor() }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(draft.busy)
+            if let status = draft.standing, status.recoveryAvailable || status.transitionFailed { Text(status.said).font(.caption) }
+            if draft.standing?.holdsTerminalInput != false {
+                // AppKit still routes the first printable key to its field editor.
+                editor().frame(height: composing || !draft.words.isEmpty ? nil : 0).clipped()
+                    .accessibilityHidden(!composing && draft.words.isEmpty)
+            }
             if !draft.words.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     HStack { draftButtons }
@@ -243,7 +259,7 @@ struct PaneParkComposer<Editor: View>: View {
             }
         }
         if draft.liveTerminal && status.holdsTerminalInput && !status.recoveryAvailable {
-            Button("Take control of terminal…") { choose(.reclaim, status) }
+            Button("Take control…") { choose(.reclaim, status) }
         }
     }
 
