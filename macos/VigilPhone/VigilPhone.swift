@@ -879,14 +879,7 @@ final class VigilPhone: ObservableObject {
         let action: PaneParking.Action
         let pane: PaneRef
         let status: PaneParking.Status
-        var button: String {
-            switch action {
-            case .automatic: "Allow automatic parking"
-            case .keepRunning: "Keep running"
-            default: "Park now"
-            }
-        }
-        var title: String { button + "?" }
+        let copy: ParkConfirmationText
     }
     @Published var parkConfirmation: ParkConfirmation?
     @Published var failure: Failure?
@@ -909,20 +902,59 @@ final class VigilPhone: ObservableObject {
     /// it: it waits in Recently closed, undoable, like a close made there.
     /// Asked first only when something runs in it; `done` once its Mac
     /// committed it.
+    private func parkCall(_ ref: PaneRef, _ open: Open) async throws -> Data {
+        guard let pairing = ref.host.pairing, hosts.contains(where: { $0.id == ref.host.id && $0.pairing == pairing }) else {
+            throw WireError.unpaired
+        }
+        do { return try await VigilLink.call(linked(), device: ref.host.id, open) }
+        catch TetherError.Offline { throw WireError.offline }
+        catch TetherError.NotServed { throw WireError.refused("Vigil is not running on the pane’s Mac.") }
+        catch TetherError.Refused(let why), TetherError.Failed(let why) { throw WireError.refused(why) }
+    }
+
     func park(_ ref: PaneRef, action: PaneParking.Action, expecting: PaneParking.Status? = nil) async throws -> PaneParking.Status {
-        let data = try await VigilLink.call(linked(), device: ref.host.id, .park(ref.pane, request: .init(action, expecting: expecting)))
+        let data = try await parkCall(ref, .park(ref.pane, request: .init(action, expecting: expecting)))
         return try JSONDecoder().decode(PaneParking.Status.self, from: data)
     }
 
-    /// Drafts belong to the pane, host and original recipient. They survive
-    /// switching screens and are removed only after Send or Discard.
-    @Published var parkDrafts: [String: PaneParking.Draft] = [:]
-    func draftKey(_ ref: PaneRef) -> String { ref.host.id + "/" + ref.pane }
+    func choosePark(_ choice: ParkChoice, ref: PaneRef, expecting: PaneParking.Status?, conversation: ConversationRef?, instance: String?) {
+        Task {
+            do {
+                let current = try await park(ref, action: .status)
+                try ParkChoice.reviewed(current, expecting: expecting, conversation: conversation, instance: instance)
+                let action = try choice.action(for: current)
+                if let copy = ParkConfirmationText(action, status: current) {
+                    parkConfirmation = .init(action: action, pane: ref, status: current, copy: copy)
+                } else {
+                    _ = try await park(ref, action: action, expecting: current)
+                }
+            } catch { failure = .init(title: "Park", message: ParkChoice.reason(error)) }
+        }
+    }
 
-    func sendParkDraft(_ ref: PaneRef, draft: PaneParking.Draft) async throws {
-        _ = try await VigilLink.call(linked(), device: ref.host.id, .parkDraft(ref.pane, draft))
+    /// Keep each ticket's draft when navigation or a later ticket replaces
+    /// the editor. A re-pairing gets its own drafts, just as its stream does.
+    @Published private(set) var parkDrafts: [String: [VigilParkDraft]] = [:]
+    func draftKey(_ ref: PaneRef) -> String { [ref.host.id, ref.host.pairing ?? "", ref.pane].joined(separator: "/") }
+
+    func refreshParkDrafts(_ ref: PaneRef) {
+        let paired = ref.host.pairing != nil && hosts.contains { $0.id == ref.host.id && $0.pairing == ref.host.pairing }
+        let facts = paired ? directories[ref.host.id]?.panes[ref.pane] : nil
         let key = draftKey(ref)
-        if parkDrafts[key]?.post == draft.post { parkDrafts[key] = nil }
+        var held = parkDrafts[key] ?? []
+        if let status = facts?.glance?.parking, let ticket = status.ticket, !held.contains(where: { $0.id.ticket == ticket }),
+           let draft = VigilParkDraft(status, pairing: ref.host.pairing, control: { [weak self] action, expecting in
+               guard let self else { throw WireError.refused("The pane is unavailable.") }
+               _ = try await self.park(ref, action: action, expecting: expecting)
+           }, send: { [weak self] post in
+               guard let self else { throw WireError.refused("The pane is unavailable.") }
+               _ = try await self.parkCall(ref, .parkDraft(ref.pane, post))
+           }, refresh: { [weak self] in self?.refreshParkDrafts(ref) }) { held.append(draft) }
+        for draft in held { draft.observe(facts, reachable: reachable(ref.host)) }
+        held.removeAll { $0.finished }
+        if held.map(\.id) != (parkDrafts[key] ?? []).map(\.id) {
+            parkDrafts[key] = held.isEmpty ? nil : held
+        }
     }
 
     func restart(_ ref: PaneRef, request: Restart) async throws -> Restart.Answer {

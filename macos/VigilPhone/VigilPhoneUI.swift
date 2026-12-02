@@ -110,19 +110,18 @@ struct VigilPhoneRoot: View {
         } message: {
             Text(model.failure?.message ?? "")
         }
-        .alert(model.parkConfirmation?.title ?? "Park", isPresented: Binding(
+        .alert(model.parkConfirmation?.copy.title ?? "Park", isPresented: Binding(
             get: { model.parkConfirmation != nil }, set: { if !$0 { model.parkConfirmation = nil } }
         ), presenting: model.parkConfirmation) { item in
-            Button(item.button, role: item.action == .keepRunning ? nil : .destructive) {
+            Button(item.copy.button, role: item.copy.destructive ? .destructive : nil) {
                 Task {
                     do { _ = try await model.park(item.pane, action: item.action, expecting: item.status) }
-                    catch { model.failure = .init(title: "Park", message: VigilLink.reason(error)) }
+                    catch { model.failure = .init(title: "Park", message: ParkChoice.reason(error)) }
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: { item in
-            let policy = item.action == .automatic ? ["Its home Mac may stop this conversation when it is hidden and idle under memory pressure. Choose Keep running to turn this off."] : []
-            Text(([item.pane.title] + policy + (item.action == .keepRunning ? ["This pane will stay live under memory pressure."] : item.status.risks)).joined(separator: "\n"))
+            Text(item.pane.title + "\n\n" + item.copy.detail)
         }
         // The Mac's one close question: asked only when something runs,
         // naming it (undo stays in Recently closed either way).
@@ -673,111 +672,27 @@ private struct PhoneParkItems: View {
     let glance: PaneGlance
 
     var body: some View {
-        if let status = glance.parking {
-            if status.recoveryAvailable {
-                Button("Recover saved conversation…") { act(.wake, expecting: status) }
-            } else if status.phase == .requested, !status.forced {
-                Button("Cancel Park") { act(.cancel, expecting: status) }
-            } else if status.phase != .requested {
-                Button("Wake conversation") { act(.wake, expecting: status) }
-            }
-            if let instance = status.instance {
-                Button("Keep running") { review(.keepRunning, instance: instance) }
-            }
-        } else if let menu = glance.resumeMenu {
-            Button("Park on next quit") { review(.request, instance: menu.instance) }
-            Button("Park now…", role: .destructive) { review(.force, instance: menu.instance) }
-            Button("Park automatically under memory pressure…") { review(.automatic, instance: menu.instance) }
-            Button("Keep running") { review(.keepRunning, instance: menu.instance) }
+        PaneParkMenu(standing: glance.parking, live: glance.resumeMenu != nil) { choice in
+            let conversation = glance.conversation.map { ConversationRef(agent: glance.agent, id: $0) }
+            model.choosePark(choice, ref: ref, expecting: glance.parking, conversation: conversation, instance: glance.resumeMenu?.instance)
         }
-    }
-
-    private func review(_ action: PaneParking.Action, instance: String) {
-        Task {
-            do {
-                let current = try await model.park(ref, action: .status)
-                guard current.conversation == glance.conversation, current.instance == instance else {
-                    throw WireError.refused("The pane changed. Open its menu again.")
-                }
-                if action == .automatic && current.automaticEnabled || action == .keepRunning && !current.automaticEnabled { return }
-                if action == .force || action == .automatic || action == .keepRunning {
-                    model.parkConfirmation = .init(action: action, pane: ref, status: current)
-                } else {
-                    _ = try await model.park(ref, action: action, expecting: current)
-                }
-            } catch { failure(error) }
-        }
-    }
-
-    private func act(_ action: PaneParking.Action, expecting: PaneParking.Status) {
-        Task {
-            do { _ = try await model.park(ref, action: action, expecting: expecting) }
-            catch { failure(error) }
-        }
-    }
-    private func failure(_ error: Error) {
-        model.failure = .init(title: "Park", message: VigilLink.reason(error))
     }
 }
 
 private struct PhoneParkComposer: View {
     @EnvironmentObject private var model: VigilPhone
+    @ObservedObject var draft: VigilParkDraft
     let ref: PaneRef
-    let status: PaneParking.Status?
-    @State private var busy = false
-    @State private var reclaim = false
-
-    private var key: String { model.draftKey(ref) }
-    private var draft: PaneParking.Draft? { model.parkDrafts[key] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let status { Text(status.said) }
-            TextField("Message for this conversation", text: Binding(get: { draft?.text ?? "" }, set: edit), axis: .vertical)
+        PaneParkComposer(draft: draft, choose: { action, status in
+            model.choosePark(.command(action), ref: ref, expecting: status, conversation: nil, instance: nil)
+        }, copy: { UIPasteboard.general.string = $0 }) {
+            TextField("Message for this conversation", text: Binding(get: { draft.words }, set: draft.edited), axis: .vertical)
                 .textFieldStyle(.roundedBorder)
-            HStack {
-                if let draft {
-                    Button("Send") {
-                        busy = true
-                        Task {
-                            defer { busy = false }
-                            do { try await model.sendParkDraft(ref, draft: draft) }
-                            catch { failure(error) }
-                        }
-                    }
-                    Button("Discard") { model.parkDrafts[key] = nil }
-                } else if let status, status.phase == .parked || status.recoveryAvailable {
-                    Button(status.recoveryAvailable ? "Recover saved conversation…" : "Wake") { act(.wake, status) }
-                }
-                if status != nil { Button("Take control of terminal…") { reclaim = true } }
-            }
-        }
-        .disabled(busy)
-        .padding()
-        .confirmationDialog("End parking and send future keystrokes to the program on screen?", isPresented: $reclaim) {
-            if let status { Button("Take control") { act(.reclaim, status) } }
-        }
+                .accessibilityLabel("Draft for parked agent")
+        }.padding()
     }
-
-    private func edit(_ text: String) {
-        if text.isEmpty { model.parkDrafts[key] = nil; return }
-        if var existing = draft {
-            existing.text = text
-            existing.post = .minted()
-            model.parkDrafts[key] = existing
-        } else if let status, let member = status.member, let agent = status.harness, let id = status.conversation {
-            model.parkDrafts[key] = .init(member: member, conversation: .init(agent: agent, id: id), post: .minted(), text: text)
-            if status.phase == .parked { act(.wake, status) }
-        }
-    }
-
-    private func act(_ action: PaneParking.Action, _ status: PaneParking.Status) {
-        Task {
-            do { _ = try await model.park(ref, action: action, expecting: status) }
-            catch { failure(error) }
-        }
-    }
-    private func failure(_ error: Error) { model.failure = .init(title: "Park", message: VigilLink.reason(error)) }
 }
 
 private struct PhonePaneProblems: View {
@@ -1618,7 +1533,7 @@ struct PaneScreen: View {
         return .init(rows: n.rows, cols: n.cols)
     }
     private var parked: PaneParking.Status? {
-        guard let status = node?.glance?.parking, status.phase != .requested || status.forced else { return nil }
+        guard let status = node?.glance?.parking, status.holdsTerminalInput else { return nil }
         return status
     }
     private var fits: Bool { !ownSize && grid != nil }
@@ -1664,11 +1579,14 @@ struct PaneScreen: View {
                 PaneMessages(root: current.host.id, pane: current.pane)
                     .id(current)
             case .terminal:
-                if parked != nil || model.parkDrafts[model.draftKey(current)] != nil {
-                    PhoneParkComposer(ref: current, status: parked).id(model.draftKey(current))
-                } else {
-                    terminal
+                VStack(spacing: 0) {
+                    if parked == nil { terminal }
+                    ForEach(model.parkDrafts[model.draftKey(current)] ?? []) { draft in
+                        PhoneParkComposer(draft: draft, ref: current)
+                    }
                 }
+                .onChange(of: node, initial: true) { _, _ in model.refreshParkDrafts(current) }
+                .onChange(of: model.reachable(current.host)) { _, _ in model.refreshParkDrafts(current) }
             }
         }
         .navigationBarBackButtonHidden(true)

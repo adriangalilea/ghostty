@@ -121,11 +121,12 @@ final class VigilPaneFaces: ObservableObject {
                 facts = VigilWorkspaces.shared.paneFacts(id)
                 reachable = true
             }
+            let pairing = view.vigilHost.flatMap { hosts[$0]?.pairing }
             var held = drafts[row] ?? []
             if let status = facts?.glance?.parking, [.requested, .parked, .waking].contains(status.phase), let ticket = status.ticket,
-               !held.contains(where: { $0.id == ticket }) { held.append(VigilParkDraft(status, row: row, ticket: ticket)) }
-            for draft in held { draft.observe(facts, reachable: reachable) }
-            held.removeAll { $0.standing == nil && $0.words.isEmpty && !$0.busy }
+               !held.contains(where: { $0.id.ticket == ticket && $0.id.pairing == pairing }), let draft = VigilWorkspaces.makeParkDraft(status, row: row) { held.append(draft) }
+            for draft in held { draft.observe(draft.id.pairing == pairing ? facts : nil, reachable: reachable) }
+            held.removeAll { $0.finished }
             drafts[row] = held.isEmpty ? nil : held
             if let conversation = facts?.meaning?.conversation {
                 next[row] = Agent(conversation: conversation, shown: facts?.shown)

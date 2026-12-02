@@ -203,6 +203,7 @@ extension Ghostty {
                     dragHandle: ghostty.config.dragHandle,
                 )
                 let drafts = row.flatMap { faces.parkDrafts[$0] } ?? []
+                // Keep drafts on this pane while the original conversation reopens.
                 if !drafts.isEmpty {
                     VStack(alignment: .leading) {
                         ForEach(drafts) { VigilParkedPane(draft: $0, surface: surfaceView) }

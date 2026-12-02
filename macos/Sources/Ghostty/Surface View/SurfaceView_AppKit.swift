@@ -287,6 +287,8 @@ extension Ghostty {
         /// view shows in place of a live terminal's silence, and what its
         /// button does. Nil while the stream is open or being made.
         @Published var vigilNote: VigilPaneNote?
+        /// The weak editor belongs to this view of the parked pane. AppKit
+        /// sends the first key or paste here before Ghostty can route bytes to the PTY.
         weak var vigilParkField: NSTextView?
         /// The stream was open at least once: losing it is a loss, where a
         /// view that never had one is a pane being opened.
@@ -1770,6 +1772,7 @@ extension Ghostty {
             if !focused {
                 return false
             }
+            // AppKit routes the paste shortcut through key equivalents before keyDown.
             if event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command,
                event.charactersIgnoringModifiers == "v", vigilParkPaste() { return true }
 

@@ -1335,39 +1335,9 @@ struct VigilSidebarView: View {
 
     @ViewBuilder private func resumeItems(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
         let there = pane.paneId ?? home.there(pane.id)
-        if let parking = pane.parking, parking.phase == .requested || parking.phase == .parked || parking.phase == .waking {
-            if parking.recoveryAvailable {
-                Button("Recover saved conversation…") {
-                    VigilWorkspaces.parkFromRow(.wake, pane: there, on: home.device, expecting: parking, conversation: nil,
-                                                window: model.hostController?.window)
-                }
-            } else if parking.phase == .requested && parking.forced {
-                Text("Waiting for agent to stop")
-            } else if parking.phase != .waking {
-                Button(parking.phase == .requested ? "Cancel Park" : "Wake Agent") {
-                    VigilWorkspaces.parkFromRow(parking.phase == .requested ? .cancel : .wake, pane: there, on: home.device,
-                                                expecting: parking, conversation: nil, window: model.hostController?.window)
-                }
-            } else { Text("Waking agent…") }
-        } else if let live = pane.liveConversation {
-            Button("Park on next quit") {
-                VigilWorkspaces.parkFromRow(.request, pane: there, on: home.device, expecting: nil, conversation: live,
-                                            window: model.hostController?.window)
-            }
-            Button("Park now…") {
-                VigilWorkspaces.parkFromRow(.force, pane: there, on: home.device, expecting: nil, conversation: live,
-                                            window: model.hostController?.window)
-            }
-        }
-        if pane.liveConversation != nil || pane.parking != nil {
-            Button("Park automatically under memory pressure…") {
-                VigilWorkspaces.parkFromRow(.automatic, pane: there, on: home.device, expecting: pane.parking,
-                                            conversation: pane.liveConversation, window: model.hostController?.window)
-            }
-            Button("Keep running") {
-                VigilWorkspaces.parkFromRow(.keepRunning, pane: there, on: home.device, expecting: pane.parking,
-                                            conversation: pane.liveConversation, window: model.hostController?.window)
-            }
+        PaneParkMenu(standing: pane.parking, live: pane.liveConversation != nil && pane.resumeMenu != nil) { choice in
+            VigilWorkspaces.parkFromRow(choice, pane: there, on: home.device, expecting: pane.parking,
+                                        conversation: pane.liveConversation, instance: pane.resumeMenu?.instance, window: model.hostController?.window)
         }
         if let facts = resumeFacts(pane, home: home) {
             let key = facts.accounts
