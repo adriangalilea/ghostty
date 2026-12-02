@@ -68,6 +68,9 @@ final class VigilFacts: @unchecked Sendable {
     private var processes: [Int32: DispatchSourceProcess] = [:]
     /// The pane daemons among them, watched until they exit.
     private var watchedDaemons: Set<Int32> = []
+    // An exited process may still answer kill(pid, 0) until reaped.
+    // Keep checking it on later events until it leaves the watch list.
+    private var reportedExits: Set<Int32> = []
     private var pending = false
     private var stopped = false
     /// Under vigil's one folder (VigilPaths): each pane's daemon files, its
@@ -194,18 +197,53 @@ final class VigilFacts: @unchecked Sendable {
             touched.formUnion(current.files.keys.filter { $0.hasPrefix(folder + "/") })
         }
         changed.removeAll(); rescan.removeAll()
-        var files = current.files
+        var next = current
         for key in touched where Self.wanted(key) {
             let previous = current.files[key]
-            let next = Self.read(root + "/" + key, previous: previous)
-            if previous != next { files[key] = next }
+            let file = Self.read(root + "/" + key, previous: previous)
+            if previous != file { next.files[key] = file }
         }
+        if current.revision == 0 || !reportedExits.isEmpty || touched.contains(where: {
+            $0.hasSuffix(".pid") || $0.hasPrefix("leases/")
+        }) {
+            refreshProcesses(in: &next, touched: &touched)
+        }
+        let moved = touched.filter { next.files[$0] != current.files[$0] }
+        guard !moved.isEmpty || next.leases != current.leases || next.gone != current.gone || next.exits != current.exits
+            || current.revision == 0 else { return }
+        // Renderer receipts can change on every output beat. They update the
+        // cache, but never invalidate a sidebar whose inputs stayed identical.
+        // Identical means the BYTES: a tree rewritten with the same lines (a
+        // child that came and went between two reads) is a new inode and
+        // mtime and no new fact; each such rewrite was a sidebar revision.
+        // A glance is rewritten with every tool call its agent makes; the
+        // sidebar draws only its conversation (agent, id, name).
+        let sidebarChanged = current.revision == 0 || next.leases != current.leases || next.gone != current.gone ||
+            moved.contains { key in
+                guard Self.sidebarKey(key) else { return false }
+                guard let file = next.files[key], let before = current.files[key] else { return true }
+                if key.hasSuffix(".tree") { return before.data != file.data }
+                if key.hasSuffix(".glance") { return Self.conversation(before) != Self.conversation(file) }
+                return true
+            }
+        next.revision += 1
+        if sidebarChanged { next.sidebarRevision += 1 }
+        next.changedFiles = moved
+        current = next
+        deliver(current)
+        let elapsed = began.duration(to: .now)
+        if elapsed > .milliseconds(100) { report(.slowRead(revision: current.revision, elapsed: elapsed)) }
+    }
+
+    /// Process existence changes when a pidfile or lease changes, or the
+    /// kernel reports an exit. A screen repaint needs no process-table reads.
+    private func refreshProcesses(in next: inout Snapshot, touched: inout Set<String>) {
         var leases: [Lease] = []
-        for (key, file) in files where key.hasPrefix("leases/") {
+        for (key, file) in next.files where key.hasPrefix("leases/") {
             guard let lease = try? JSONDecoder().decode(Lease.self, from: file.data) else { continue }
             if kill(lease.pid, 0) == 0 { leases.append(lease) } else {
                 try? FileManager.default.removeItem(atPath: root + "/" + key)
-                files[key] = nil
+                next.files[key] = nil
                 touched.insert(key)
             }
         }
@@ -214,7 +252,7 @@ final class VigilFacts: @unchecked Sendable {
         // runs, said gone once it does not.
         var daemons: Set<Int32> = []
         var gone: Set<String> = []
-        for (key, file) in files where key.hasPrefix("panes/") && key.hasSuffix(".pid") {
+        for (key, file) in next.files where key.hasPrefix("panes/") && key.hasSuffix(".pid") {
             guard let pid = file.text.split(whereSeparator: { $0 == " " || $0 == "\n" }).first.flatMap({ Int32($0) }), pid > 1 else { continue }
             if kill(pid, 0) == 0 || errno == EPERM { daemons.insert(pid) } else {
                 gone.insert(String(key.dropFirst("panes/".count).dropLast(".pid".count)))
@@ -224,45 +262,29 @@ final class VigilFacts: @unchecked Sendable {
         // by a signal removes its pidfile first and holds its pane a moment
         // longer, and its exit is the event that says the pane is free.
         let still = watchedDaemons.filter { kill($0, 0) == 0 || errno == EPERM }
-        let exits = current.exits + UInt64(watchedDaemons.count - still.count)
+        next.exits += UInt64(watchedDaemons.count - still.count)
         watchedDaemons = daemons.union(still)
-        watchProcesses(Set(leases.map(\.pid)).union(watchedDaemons))
-        let moved = touched.filter { files[$0] != current.files[$0] }
-        guard !moved.isEmpty || leases != current.leases || gone != current.gone || exits != current.exits
-            || current.revision == 0 else { return }
-        // Renderer receipts can change on every output beat. They update the
-        // cache, but never invalidate a sidebar whose inputs stayed identical.
-        // Identical means the BYTES: a tree rewritten with the same lines (a
-        // child that came and went between two reads) is a new inode and
-        // mtime and no new fact; each such rewrite was a sidebar revision.
-        // A glance is rewritten with every tool call its agent makes; the
-        // sidebar draws only its conversation (agent, id, name).
-        let sidebarChanged = current.revision == 0 || leases != current.leases || gone != current.gone ||
-            moved.contains { key in
-                guard Self.sidebarKey(key) else { return false }
-                guard let file = files[key], let before = current.files[key] else { return true }
-                if key.hasSuffix(".tree") { return before.data != file.data }
-                if key.hasSuffix(".glance") { return Self.conversation(before) != Self.conversation(file) }
-                return true
-            }
-        current = Snapshot(revision: current.revision + 1,
-            sidebarRevision: current.sidebarRevision + (sidebarChanged ? 1 : 0), files: files, changedFiles: moved, leases: leases, gone: gone,
-            exits: exits)
-        deliver(current)
-        let elapsed = began.duration(to: .now)
-        if elapsed > .milliseconds(100) { report(.slowRead(revision: current.revision, elapsed: elapsed)) }
+        let watched = Set(leases.map(\.pid)).union(watchedDaemons)
+        reportedExits.formIntersection(watched)
+        watchProcesses(watched)
+        next.leases = leases
+        next.gone = gone
     }
 
     private func watchProcesses(_ pids: Set<Int32>) {
         for pid in Array(processes.keys) where !pids.contains(pid) { processes.removeValue(forKey: pid)?.cancel() }
         for pid in pids where processes[pid] == nil {
             let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
-            source.setEventHandler { [weak self] in self?.invalidate() }
+            let recheck: @Sendable () -> Void = { [weak self] in
+                self?.reportedExits.insert(pid)
+                self?.invalidate()
+            }
+            source.setEventHandler(handler: recheck)
             processes[pid] = source
             // Gone between being found alive and being watched: no exit
             // event will come for it.
-            if kill(pid, 0) != 0, errno == ESRCH { invalidate() }
             source.resume()
+            if kill(pid, 0) != 0, errno == ESRCH { recheck() }
         }
     }
 
