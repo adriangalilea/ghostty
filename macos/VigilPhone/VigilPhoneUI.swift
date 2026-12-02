@@ -696,6 +696,7 @@ private struct PhoneParkComposer: View {
         }, copy: { UIPasteboard.general.string = $0 }) {
             TextField("Message for this conversation", text: Binding(get: { draft.words }, set: draft.edited), axis: .vertical)
                 .textFieldStyle(.roundedBorder)
+                .lineLimit(2, reservesSpace: true)
                 .accessibilityLabel("Draft for parked agent")
         }.padding(.horizontal, 8).padding(.vertical, 4)
     }
@@ -834,7 +835,7 @@ struct ConflictDetail: View {
 /// opens as one), then one or two lines: the question while it waits for
 /// you, the tool call while it works, else its last words in a card with
 /// its context, and how long ago it said them; what it runs in the
-/// background, counted. Its pane id, dim, under it. Each line only when the
+/// background, counted. Each line only when the
 /// glance has it; the state's words otherwise, never a blank row.
 struct GlanceRow<Marks: View>: View {
     let node: VigilPhone.Node
@@ -872,11 +873,6 @@ struct GlanceRow<Marks: View>: View {
                 marks()
             }
             card.padding(.leading, 21)
-            if let pane = node.paneId {
-                InkMiddleTruncate(pane, tail: "-").font(.caption2.monospaced())
-                    .foregroundStyle(.tertiary)
-                    .padding(.leading, 21)
-            }
         }
     }
 
@@ -1529,9 +1525,10 @@ struct PaneScreen: View {
     /// runs in it and the person turned this pane to it.
     private static func opens(_ ref: PaneRef) -> Mode {
         let phone = VigilPhone.shared
-        if phone.node(for: ref)?.glance?.parking?.parkedConversationTicket != nil { return .conversation }
-        if phone.typeInto == ref { return .terminal }
-        return phone.node(for: ref)?.agent == true && phone.showsConversation(ref) ? .conversation : .terminal
+        let node = phone.node(for: ref)
+        let preferred = phone.typeInto != ref && node?.agent == true && phone.showsConversation(ref)
+        let face = PaneParking.Face.selected(parking: node?.glance?.parking, terminalTicket: nil, prefersConversation: preferred)
+        return face == .conversation ? .conversation : .terminal
     }
 
     private var node: VigilPhone.Node? { model.node(for: current) }
@@ -1620,9 +1617,11 @@ struct PaneScreen: View {
         }
         .onChange(of: parked?.parkedConversationTicket) {
             guard mode == .terminal || mode == .conversation else { return }
+            let next = Self.opens(current)
+            guard next != mode else { return }
             leave()
-            releaseConversation()
-            mode = Self.opens(current)
+            if next != .conversation { releaseConversation() }
+            mode = next
             if screenVisible { Task { await show(current) } }
         }
         .onChange(of: model.typeInto) { _, ref in
@@ -1662,10 +1661,10 @@ struct PaneScreen: View {
                 surfaceView?.keyboardWanted = false
                 surfaceView?.attended = false
                 ownSize = false
-                if parked != nil { releaseConversation() }
+                if parked != nil { conversation?.stop() }
             case .active:
                 guard screenVisible else { return }
-                if mode == .conversation, conversation == nil { Task { await show(current) } }
+                if mode == .conversation { Task { await show(current) } }
                 guard mode == .terminal else { return }
                 model.receipts.info("pane", "active again", ["pane": current.pane])
                 if let view = surfaceView, view.surface != nil {
@@ -1797,18 +1796,17 @@ struct PaneScreen: View {
     /// or its terminal, claimed (you opened it).
     private func show(_ ref: PaneRef) async {
         guard screenVisible, current == ref, phase == .active else { return }
-        if mode != .terminal, node?.agent == true || parked?.parkedConversationTicket != nil {
+        if mode != .terminal {
             model.present(ref)
             // A parked transcript is read only while its conversation is visible.
             guard parked == nil || mode == .conversation else { return }
             if conversation?.key != Conversation.key(ref) {
                 conversation?.stop()
                 let next = Conversation.phone(ref)
-                next.start()
                 conversation = next
             }
+            conversation?.start()
         } else {
-            mode = .terminal
             await enter(ref, claim: true)
         }
     }

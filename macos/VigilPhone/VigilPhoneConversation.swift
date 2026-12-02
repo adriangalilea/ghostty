@@ -66,6 +66,7 @@ struct PhoneConversationView: View {
             ground: scheme == .dark ? Color(VigilTheme.background) : Color(.systemBackground),
             keyboard: ConversationKeyboard(up: keyboard.inset > 0, lift: keyboard.aboveSafeArea),
             parking: phone.node(for: ref)?.glance?.parking,
+            hasParkEditor: phone.parkDrafts[phone.draftKey(ref)]?.contains(where: \.showsEditor) == true,
             showTerminal: showTerminal)
         // An activity's Reply: the box takes the keyboard.
         .onReceive(phone.$typeInto) { asked in

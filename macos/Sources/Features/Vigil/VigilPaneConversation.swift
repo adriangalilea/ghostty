@@ -17,7 +17,7 @@ let conversationLog = Log.log.scope("conversation")
 final class VigilPaneFaces: ObservableObject {
     static let shared = VigilPaneFaces()
 
-    enum Face: String { case conversation, terminal }
+    typealias Face = PaneParking.Face
 
     /// What a pane on screen is, as its Mac's facts say.
     struct Agent: Equatable {
@@ -64,10 +64,8 @@ final class VigilPaneFaces: ObservableObject {
     /// The face `row` shows: nil for a pane that runs no agent.
     func face(of row: String) -> Face? {
         guard let agent = agents[row] else { return nil }
-        if let ticket = agent.parking?.parkedConversationTicket {
-            return parkedTerminals[row] == ticket ? .terminal : .conversation
-        }
-        return conversationsShown.contains(row) ? .conversation : .terminal
+        return Face.selected(parking: agent.parking, terminalTicket: parkedTerminals[row],
+                             prefersConversation: conversationsShown.contains(row))
     }
 
     func show(_ face: Face, in view: Ghostty.SurfaceView) {
@@ -119,10 +117,6 @@ final class VigilPaneFaces: ObservableObject {
         var viewed = Set<String>()
         let hosts = Dictionary(VigilRemote.shared.hosts.map { ($0.device, $0) }, uniquingKeysWith: { a, _ in a })
         let surfaces = Ghostty.SurfaceView.vigilAttachSurfaces.allObjects
-        lazy var visible = Set(surfaces.compactMap { view in
-            guard view.window?.occlusionState.contains(.visible) == true, !view.isHiddenOrHasHiddenAncestor else { return nil as String? }
-            return Self.row(of: view)
-        })
         for view in surfaces {
             guard let id = view.vigilAttachId, let row = Self.row(of: view), viewed.insert(row).inserted else { continue }
             let facts: Directory.Facts?
@@ -141,8 +135,7 @@ final class VigilPaneFaces: ObservableObject {
             for draft in held { draft.observe(draft.id.pairing == pairing ? facts : nil, reachable: reachable) }
             held.removeAll { $0.finished }
             drafts[row] = held.isEmpty ? nil : held
-            if let conversation = facts?.displayedConversation?.conversation,
-               facts?.glance?.parking?.holdsTerminalInput != true || visible.contains(row) {
+            if let conversation = facts?.displayedConversation?.conversation {
                 next[row] = Agent(conversation: conversation, shown: facts?.shown, parking: facts?.glance?.parking)
             }
         }
@@ -311,6 +304,7 @@ struct VigilPaneFace: View {
             switch face {
             case .conversation:
                 VigilPaneConversationView(row: row, surfaceView: surfaceView, agent: agent, ground: ground)
+                    .id(row)
             case .terminal:
                 VStack {
                     HStack {
@@ -352,23 +346,17 @@ private struct VigilPaneConversationView: View {
         ZStack {
             ground
             if let conversation {
-                ConversationView(conversation: conversation, shown: agent?.shown, ground: ground, parking: agent?.parking) {
+                ConversationView(conversation: conversation, shown: agent?.shown, ground: ground, parking: agent?.parking,
+                                 hasParkEditor: VigilPaneFaces.shared.parkDrafts[row]?.contains(where: \.showsEditor) == true) {
                     VigilPaneFaces.shared.show(.terminal, in: surfaceView)
                 }
             }
         }
         .environment(\.colorScheme, Self.scheme(of: ground))
         .overlay(alignment: .topTrailing) {
-            Button { VigilPaneFaces.shared.show(.terminal, in: surfaceView) } label: {
-                Label("Terminal", systemImage: "terminal")
+            if agent?.parking?.parkedConversationTicket == nil {
+                terminalButton
             }
-            .buttonStyle(.borderless)
-            .focusable(false)
-            .font(.caption)
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: Capsule())
-            .padding(6)
-            .help("Show this pane's terminal instead of its conversation")
         }
         .onAppear {
             let taken = VigilPaneFaces.shared.take(row)
@@ -385,6 +373,19 @@ private struct VigilPaneConversationView: View {
             VigilPaneFaces.shared.release(row)
             conversation = nil
         }
+    }
+
+    private var terminalButton: some View {
+        Button { VigilPaneFaces.shared.show(.terminal, in: surfaceView) } label: {
+            Label("Terminal", systemImage: "terminal")
+        }
+        .buttonStyle(.borderless)
+        .focusable(false)
+        .font(.caption)
+        .padding(.horizontal, 9).padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .padding(6)
+        .help("Show this pane's terminal instead of its conversation")
     }
 
     /// Text drawn for the ground under it: light text on a dark terminal.

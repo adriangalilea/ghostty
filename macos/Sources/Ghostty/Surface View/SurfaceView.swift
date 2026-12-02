@@ -31,12 +31,20 @@ extension Ghostty {
         }
 
         var body: some View {
-            let center = NotificationCenter.default
             let row = VigilPaneFaces.row(of: surfaceView)
+            let drafts = row.flatMap { faces.parkDrafts[$0] } ?? []
+            VStack(spacing: 0) {
+                viewport(row: row, hasDraft: !drafts.isEmpty)
+                ForEach(drafts) { VigilParkedPane(draft: $0, surface: surfaceView) }
+            }
+        }
+
+        private func viewport(row: String?, hasDraft: Bool) -> some View {
+            let center = NotificationCenter.default
             let face = row.flatMap { faces.face(of: $0) }
             let covered = face == .conversation
 
-            ZStack {
+            return ZStack {
                 // We use a GeometryReader to get the frame bounds so that our metal surface
                 // is up to date. See TerminalSurfaceView for why we don't use the NSView
                 // resize callback.
@@ -202,14 +210,7 @@ extension Ghostty {
                     surfaceView: surfaceView,
                     dragHandle: ghostty.config.dragHandle,
                 )
-                let drafts = row.flatMap { faces.parkDrafts[$0] } ?? []
-                // Keep drafts on this pane while the original conversation reopens.
-                if !drafts.isEmpty {
-                    VStack(alignment: .leading) {
-                        Spacer()
-                        ForEach(drafts) { VigilParkedPane(draft: $0, surface: surfaceView) }
-                    }.padding(6)
-                } else if let note = surfaceView.vigilNote {
+                if !hasDraft, let note = surfaceView.vigilNote {
                     VStack {
                         HStack {
                             Button { VigilWorkspaces.shared.noteAsked(surfaceView) } label: {
@@ -233,7 +234,7 @@ extension Ghostty {
                     .padding(6)
                     .help(note.explains)
                 }
-                if drafts.isEmpty, surfaceView.vigilHost != nil, surfaceView.vigilNote == nil,
+                if !hasDraft, surfaceView.vigilHost != nil, surfaceView.vigilNote == nil,
                    surfaceView.vigilTransportState != 1 || surfaceView.vigilInputPending {
                     VStack {
                         HStack {

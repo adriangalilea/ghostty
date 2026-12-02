@@ -133,7 +133,8 @@ final class VigilParkDraft: ObservableObject, Identifiable {
     @Published private var composition: PaneParking.Composition
     @Published private(set) var ready = false
     @Published private(set) var liveTerminal = false
-    @Published private(set) var busy = false
+    @Published private var controlling = false
+    @Published private(set) var sending = false
     @Published private(set) var error: String?
     private let control: (PaneParking.Action, PaneParking.Status) async throws -> Void
     private let sendPost: (PaneParking.Draft) async throws -> Void
@@ -154,6 +155,8 @@ final class VigilParkDraft: ObservableObject, Identifiable {
     }
 
     var words: String { composition.text }
+    var busy: Bool { controlling || sending }
+    var showsEditor: Bool { standing?.holdsTerminalInput != false }
     var retrying: Bool { composition.wasSubmitted }
     var finished: Bool { standing == nil && words.isEmpty && !busy }
 
@@ -163,7 +166,7 @@ final class VigilParkDraft: ObservableObject, Identifiable {
         if standing != now { standing = now; wakeForDraft() }
         let hasTerminal = facts?.alive == true && reachable
         if liveTerminal != hasTerminal { liveTerminal = hasTerminal }
-        let live = composition.ready(glance: facts?.meaning, alive: facts?.alive == true, reachable: reachable)
+        let live = composition.ready(glance: facts?.displayedConversation, alive: facts?.alive == true, reachable: reachable)
         if ready != live { ready = live }
     }
 
@@ -188,8 +191,8 @@ final class VigilParkDraft: ObservableObject, Identifiable {
     }
 
     func send() {
-        guard ready || retrying, !busy, let post = composition.prepareSubmission() else { return }
-        run {
+        guard ready || retrying, !sending, let post = composition.prepareSubmission() else { return }
+        run(posting: true) {
             try await self.sendPost(post)
             self.composition.received(post)
         }
@@ -201,12 +204,12 @@ final class VigilParkDraft: ObservableObject, Identifiable {
         refresh()
     }
 
-    private func run(_ work: @escaping @MainActor () async throws -> Void) {
-        busy = true
+    private func run(posting: Bool = false, _ work: @escaping @MainActor () async throws -> Void) {
+        if posting { sending = true } else { controlling = true }
         error = nil
         Task {
             do { try await work() } catch { self.error = reason(error) }
-            busy = false
+            if posting { sending = false } else { controlling = false }
             refresh()
         }
     }
@@ -217,7 +220,7 @@ struct PaneParkComposer<Editor: View>: View {
     let choose: (PaneParking.Action, PaneParking.Status) -> Void
     let copy: (String) -> Void
     @ViewBuilder let editor: () -> Editor
-    @State private var composing = false
+    @State private var detail: String?
 
     private var title: String {
         switch draft.standing?.phase {
@@ -235,29 +238,26 @@ struct PaneParkComposer<Editor: View>: View {
                     .font(.caption.weight(.semibold))
                 if let status = draft.standing {
                     controls(status)
-                    if status.holdsTerminalInput && !composing && draft.words.isEmpty {
-                        Button { composing = true } label: { Label("Write", systemImage: "square.and.pencil") }
-                    }
+                }
+                if let message = draft.error ?? draft.standing.flatMap({ $0.recoveryAvailable || $0.transitionFailed ? $0.said : nil }) {
+                    Button { detail = message } label: { Image(systemName: "exclamationmark.circle") }
+                        .accessibilityLabel("Park needs attention")
+                        .help(message)
                 }
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(draft.busy)
-            if let status = draft.standing, status.recoveryAvailable || status.transitionFailed { Text(status.said).font(.caption) }
-            if draft.standing?.holdsTerminalInput != false {
-                // AppKit still routes the first printable key to its field editor.
-                editor().frame(height: composing || !draft.words.isEmpty ? nil : 0).clipped()
-                    .accessibilityHidden(!composing && draft.words.isEmpty)
+            if draft.showsEditor {
+                editor()
+                HStack { draftButtons }
+                    .controlSize(.small)
+                    .disabled(draft.words.isEmpty || draft.sending)
             }
-            if !draft.words.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack { draftButtons }
-                    VStack(alignment: .leading) { draftButtons }
-                }
-                if !draft.ready && !draft.retrying { Text("Send becomes available when the original conversation can receive messages.").font(.caption) }
-            }
-            if let error = draft.error { Text(error).font(.caption).textSelection(.enabled) }
         }
+        .alert("Park needs attention", isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
+            Button("OK") { detail = nil }
+        } message: { Text(detail ?? "") }
     }
 
     @ViewBuilder private func controls(_ status: PaneParking.Status) -> some View {
@@ -273,7 +273,7 @@ struct PaneParkComposer<Editor: View>: View {
 
     @ViewBuilder private var draftButtons: some View {
         Button(draft.retrying ? "Retry send" : "Send to agent") { draft.send() }
-            .disabled((!draft.ready && !draft.retrying) || draft.busy)
+            .disabled(!draft.ready && !draft.retrying)
         Button("Copy draft") { copy(draft.words) }
         Button("Discard draft") { draft.discard() }.disabled(draft.busy)
     }

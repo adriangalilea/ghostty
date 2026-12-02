@@ -121,6 +121,7 @@ final class Conversation: ObservableObject {
     var more: Bool { entries.count > drawn || earlier }
     private var conversation: String? { state.conversation }
     private var index: [String: Int] { state.index }
+    private var cursor: FeedCursor?
     private var task: Task<Void, Never>?
 
     init(key: String, pane: String, source: ConversationSource) {
@@ -197,7 +198,7 @@ final class Conversation: ObservableObject {
         let steps = source.follow()
         task = Task { [weak self] in
             for await step in steps {
-                guard let self else { return }
+                guard !Task.isCancelled, let self else { return }
                 switch step {
                 case .message(let message):
                     waiting = nil
@@ -230,17 +231,31 @@ final class Conversation: ObservableObject {
                 source.log.warn("feed", "unknown schema", ["pane": pane, "schema": snapshot.schema])
                 return
             }
-            earlier = snapshot.earlier
+            let firstVisible = conversation == snapshot.conversation ? visible.first?.id : nil
+            // A reconnected feed sends its tail again. Keep the pages before
+            // that tail when it overlaps the same transcript and parser.
+            let prefix: [FeedEntry]
+            if snapshot.earlier, let cursor, cursor.conversation == snapshot.conversation,
+               cursor.parser == snapshot.cursor.parser, cursor.offset <= snapshot.cursor.offset,
+               let first = snapshot.entries.first, let at = index[first.id] {
+                prefix = Array(entries.prefix(at))
+            } else {
+                prefix = []
+            }
+            if prefix.isEmpty { earlier = snapshot.earlier }
+            cursor = snapshot.cursor
             state.apply(message)
+            state.prepend(prefix)
             readOffer()
             pageError = nil
-            drawn = Self.page
+            drawn = firstVisible.flatMap { index[$0] }.map { max(Self.page, entries.count - $0) } ?? Self.page
             revision += 1
             opened = true
             source.log.info("feed", "snapshot", [
                 "pane": pane, "agent": snapshot.agent, "entries": snapshot.entries.count, "earlier": snapshot.earlier,
             ])
-        case .entries(let changed, _):
+        case .entries(let changed, let at):
+            cursor = at
             state.apply(message)
             if let reply, reply.failed == nil, changed.contains(where: { FeedState.carries($0, reply.text) }) { self.reply = nil }
             revision += 1
@@ -433,6 +448,7 @@ struct ConversationView: View {
     var ground: Color
     var keyboard = ConversationKeyboard()
     var parking: PaneParking.Status?
+    var hasParkEditor = false
     /// Shows the pane's terminal instead (the toggle's other side).
     let showTerminal: () -> Void
     @State private var position = ScrollPosition(idType: String.self)
@@ -445,6 +461,32 @@ struct ConversationView: View {
     private static let bottom = "live"
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let parking, parking.parkedConversationTicket != nil {
+                HStack {
+                    Label(parking.phase == .parked ? "Parked" : "Waking",
+                          systemImage: parking.phase == .parked ? "moon" : "sunrise")
+                        .font(.headline)
+                    if parking.phase == .parked {
+                        Text("Writing a message wakes this agent.").font(.subheadline)
+                    }
+                    Spacer(minLength: 0)
+                    #if os(macOS)
+                    Button(action: showTerminal) { Label("Terminal", systemImage: "terminal") }
+                        .buttonStyle(.borderless)
+                        .focusable(false)
+                    #endif
+                }
+                .inkGroup(padding: .inkGap)
+                .accessibilityElement(children: .contain)
+            }
+            content
+        }
+        .background(ground.ignoresSafeArea())
+        .environment(\.showTerminal, showTerminal)
+    }
+
+    private var content: some View {
         Group {
             if conversation.opened {
                 screen
@@ -461,22 +503,6 @@ struct ConversationView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
-            if parking?.parkedConversationTicket != nil {
-                VStack(alignment: .leading, spacing: 2) {
-                    if parking?.phase == .parked {
-                        Label("Parked", systemImage: "moon").font(.headline)
-                        Text("Writing a message wakes this agent.").font(.subheadline)
-                    } else {
-                        Label("Waking", systemImage: "sunrise").font(.headline)
-                    }
-                }
-                .padding(.horizontal).padding(.vertical, 8)
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .background(ground.ignoresSafeArea())
-        .environment(\.showTerminal, showTerminal)
     }
 
     /// A row's frame moved: kept, and the list checked.
@@ -493,7 +519,7 @@ struct ConversationView: View {
     private var screen: some View {
         VStack(spacing: 0) {
             rows
-            if parking?.holdsTerminalInput != true { Composer(conversation: conversation, keyboardUp: keyboard.up) }
+            if parking?.holdsTerminalInput != true && !hasParkEditor { Composer(conversation: conversation, keyboardUp: keyboard.up) }
         }
         // Down: the box ends above the home indicator, its ground reaching
         // under it. Up: it ends where the keyboard begins.

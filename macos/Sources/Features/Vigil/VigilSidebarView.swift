@@ -1299,10 +1299,7 @@ struct VigilSidebarView: View {
         }
     }
 
-    /// The ids we speak by, dim beside the name and never louder than it:
-    /// the conversation's name when the row's title is not it (you named
-    /// the pane), else the pane's id cut in the middle (its end tells panes
-    /// apart). Hovering the row shows every id whole; its menu copies them.
+    /// Show the conversation's name beside a separately named pane.
     @ViewBuilder
     private func paneIdentity(_ pane: VigilWorkspaces.SidebarPane) -> some View {
         let named = pane.conversationName.flatMap { $0 == pane.title ? nil : $0 }
@@ -1323,9 +1320,9 @@ struct VigilSidebarView: View {
             Text(account).font(.system(size: 9 * scale)).foregroundStyle(.secondary)
                 .lineLimit(1).help("Agent account: \(account)")
         }
-        if let dim = named ?? pane.identifiers.first?.value {
-            InkMiddleTruncate(dim, tail: named == nil ? "-" : 6)
-                .font(.system(size: 9 * scale, design: named == nil ? .monospaced : .default))
+        if let named {
+            InkMiddleTruncate(named, tail: 6)
+                .font(.system(size: 9 * scale))
                 .foregroundStyle(.secondary.opacity(0.7))
                 .layoutPriority(-1)
                 .help(pane.identifiers.map { "\($0.label): \($0.value)" }.joined(separator: "\n"))
