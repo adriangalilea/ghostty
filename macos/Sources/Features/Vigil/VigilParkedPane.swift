@@ -20,7 +20,7 @@ extension VigilWorkspaces {
         if device != nil, pairing == nil || parkPairing(on: device) != pairing { throw WireError.unpaired }
     }
 
-    @MainActor static func parkFromRow(_ choice: ParkChoice, pane: String, on device: String?, expecting: PaneParking.Status?,
+    @MainActor static func parkFromRow(_ action: PaneParking.Action, pane: String, on device: String?, expecting: PaneParking.Status?,
                                        conversation: ConversationRef?, instance: String?, window: NSWindow?) {
         let pairing = parkPairing(on: device)
         Task {
@@ -28,7 +28,6 @@ extension VigilWorkspaces {
                 try checkParkPairing(device, pairing)
                 let current = try await parking(pane, on: device, .init(.status))
                 try ParkChoice.reviewed(current, expecting: expecting, conversation: conversation, instance: instance)
-                let action = try choice.action(for: current)
                 if let copy = ParkConfirmationText(action, status: current) {
                     guard let window else { return }
                     let review = NSAlert()
@@ -75,7 +74,7 @@ struct VigilParkedPane: View {
 
     var body: some View {
         PaneParkComposer(draft: draft, choose: { action, status in
-            VigilWorkspaces.parkFromRow(.command(action), pane: status.pane, on: surface.vigilHost, expecting: status,
+            VigilWorkspaces.parkFromRow(action, pane: status.pane, on: surface.vigilHost, expecting: status,
                                         conversation: nil, instance: nil, window: surface.window)
         }, copy: { text in
             NSPasteboard.general.clearContents()

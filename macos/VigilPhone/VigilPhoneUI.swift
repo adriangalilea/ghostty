@@ -491,9 +491,6 @@ struct TreeNodeView: View {
             }
         }
         .contextMenu {
-            if let pane = node.pane, let glance = node.glance {
-                PhoneParkItems(ref: pane, glance: glance)
-            }
             if let pane = node.pane, let facts = resumeFacts(node) {
                 let agent = facts.accounts.agent
                 PaneResumeItems(facts: facts, title: node.title, row: node.id, receipt: $resumeReceipt,
@@ -504,14 +501,6 @@ struct TreeNodeView: View {
             if let ref = node.glance?.reference, let host = model.host(of: node) {
                 Button { copyDetails = PhoneCopyDetails(conversation: ref, host: host) } label: {
                     Label("Conversation Details", systemImage: "info.circle")
-                }
-            }
-            // The ids we communicate by, each where it exists.
-            if let pane = node.paneId {
-                Section {
-                    CopyItem(label: "Copy Pane ID", value: pane)
-                    if let name = node.glance?.title { CopyItem(label: "Copy Conversation Name", value: name) }
-                    if let id = node.glance?.conversation { CopyItem(label: "Copy Conversation ID", value: id) }
                 }
             }
             if node.pin != nil {
@@ -539,6 +528,19 @@ struct TreeNodeView: View {
                         }
                     }
                 }
+            }
+            if let pane = node.pane, let glance = node.glance {
+                PhoneParkItems(ref: pane, glance: glance)
+            }
+            // The ids we communicate by, each where it exists.
+            if let pane = node.paneId {
+                Section {
+                    CopyItem(label: "Copy Pane ID", value: pane)
+                    if let name = node.glance?.title { CopyItem(label: "Copy Conversation Name", value: name) }
+                    if let id = node.glance?.conversation { CopyItem(label: "Copy Conversation ID", value: id) }
+                }
+            }
+            if let host = model.host(of: node), model.reachable(host) {
                 switch node.kind {
                 case .pane:
                     if let pane = node.paneId { Section { CloseItems(host: host, anchor: pane) } }
@@ -600,7 +602,6 @@ struct TreeNodeView: View {
         // What runs beside its agent, as the Mac's sidebar draws it: the
         // gears with their count, the antenna. A folded row: its panes'.
         let backgrounds = (node.kind == .pane ? [node] : (folded ? node.leaves : [])).compactMap { $0.glance?.background }
-        PaneParkingMark(statuses: (node.kind == .pane ? [node] : (folded ? node.leaves : [])).compactMap { $0.glance?.parking }, sizes: Self.markSizes)
         GearsMark(backgrounds: backgrounds, sizes: Self.markSizes)
         AntennaMark(what: backgrounds.flatMap(\.commands), sizes: Self.markSizes)
         // Its messages you have not read, or yours not handed yet.
@@ -672,7 +673,7 @@ private struct PhoneParkItems: View {
     let glance: PaneGlance
 
     var body: some View {
-        PaneParkMenu(standing: glance.parking, live: glance.resumeMenu != nil) { choice in
+        PaneParkMenu(standing: glance.parking, live: glance.resumeMenu != nil, policy: glance.parkPolicy) { choice in
             let conversation = glance.conversation.map { ConversationRef(agent: glance.agent, id: $0) }
             model.choosePark(choice, ref: ref, expecting: glance.parking, conversation: conversation, instance: glance.resumeMenu?.instance)
         }
@@ -686,12 +687,12 @@ private struct PhoneParkComposer: View {
 
     var body: some View {
         PaneParkComposer(draft: draft, choose: { action, status in
-            model.choosePark(.command(action), ref: ref, expecting: status, conversation: nil, instance: nil)
+            model.choosePark(action, ref: ref, expecting: status, conversation: nil, instance: nil)
         }, copy: { UIPasteboard.general.string = $0 }) {
             TextField("Message for this conversation", text: Binding(get: { draft.words }, set: draft.edited), axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Draft for parked agent")
-        }.padding()
+        }.padding(.horizontal, 8).padding(.vertical, 4)
     }
 }
 
@@ -1580,7 +1581,7 @@ struct PaneScreen: View {
                     .id(current)
             case .terminal:
                 VStack(spacing: 0) {
-                    if parked == nil { terminal }
+                    terminal.allowsHitTesting(parked == nil)
                     ForEach(model.parkDrafts[model.draftKey(current)] ?? []) { draft in
                         PhoneParkComposer(draft: draft, ref: current)
                     }
@@ -1600,11 +1601,16 @@ struct PaneScreen: View {
         }
         // Opened by an activity's Reply while this pane already shows.
         .onChange(of: parked?.ticket) { _, ticket in
-            if ticket != nil { leave() }
-            else if screenVisible, mode == .terminal { Task { await enter(current, claim: true) } }
+            if ticket != nil {
+                surfaceView?.keyboardWanted = false
+                surfaceView?.claimSize(false)
+                ownSize = false
+                if mode != .conversation || phase != .active { releaseConversation() }
+            }
+            if screenVisible, mode == .terminal { Task { await enter(current, claim: ticket == nil) } }
         }
         .onChange(of: model.typeInto) { _, ref in
-            guard let ref, ref == current, let surfaceView else { return }
+            guard parked == nil, let ref, ref == current, let surfaceView else { return }
             model.typeInto = nil
             surfaceView.keyboardWanted = true
         }
@@ -1626,8 +1632,7 @@ struct PaneScreen: View {
         .onDisappear {
             screenVisible = false
             leave()
-            conversation?.stop()
-            conversation = nil
+            releaseConversation()
             model.dismissed(current)
         }
         // Leaving the active scene yields (nobody looks at the phone).
@@ -1641,13 +1646,16 @@ struct PaneScreen: View {
                 surfaceView?.keyboardWanted = false
                 surfaceView?.attended = false
                 ownSize = false
+                if parked != nil { releaseConversation() }
             case .active:
-                guard screenVisible, mode == .terminal else { return }
+                guard screenVisible else { return }
+                if mode == .conversation, conversation == nil { Task { await show(current) } }
+                guard mode == .terminal else { return }
                 model.receipts.info("pane", "active again", ["pane": current.pane])
                 if let view = surfaceView, view.surface != nil {
-                    view.attended = true
+                    view.attended = parked == nil
                     view.refreshFromDaemon()
-                    setOwnSize(true)
+                    if parked == nil { setOwnSize(true) }
                 } else {
                     Task { await enter(current, claim: true) }
                 }
@@ -1672,7 +1680,7 @@ struct PaneScreen: View {
                 } else {
                     ProgressView("attaching…")
                 }
-                if let surfaceView {
+                if let surfaceView, parked == nil {
                     ArrowStick(
                         surface: surfaceView,
                         area: CGSize(width: geo.size.width, height: max(0, geo.size.height - keyboard.inset)))
@@ -1708,8 +1716,8 @@ struct PaneScreen: View {
                             .accessibilityLabel(other.label)
                     }
                 }
-                if let surfaceView { KeyboardButton(surface: surfaceView) }
-                if surfaceView != nil {
+                if let surfaceView, parked == nil { KeyboardButton(surface: surfaceView) }
+                if surfaceView != nil, parked == nil {
                     // MIRROR: a picture of the Mac's grid, the Mac untouched.
                     // OWN: the phone is the terminal, the pane reflows to it.
                     // Same footprint either way: a Mac glyph (you are
@@ -1724,7 +1732,6 @@ struct PaneScreen: View {
                     Button { zoom(1) } label: { Image(systemName: "plus.magnifyingglass") }
                 }
                 Menu {
-                    if let glance = node?.glance { PhoneParkItems(ref: current, glance: glance) }
                     // Beside this pane, opened here in its place with the
                     // keyboard up; or a workspace in this pane's folder.
                     Section {
@@ -1758,6 +1765,7 @@ struct PaneScreen: View {
                             }
                         }
                     }
+                    if let glance = node?.glance { Section { PhoneParkItems(ref: current, glance: glance) } }
                     // Closed on its Mac, which keeps it in Recently closed;
                     // the screen goes back to the list.
                     Section {
@@ -1772,9 +1780,11 @@ struct PaneScreen: View {
     /// feed followed; the terminal untouched, so the Mac keeps its size),
     /// or its terminal, claimed (you opened it).
     private func show(_ ref: PaneRef) async {
-        // The conversation is followed in the changes too: a quote goes to its box.
+        guard screenVisible, current == ref, phase == .active else { return }
         if mode != .terminal, node?.agent == true {
             model.present(ref)
+            // A parked transcript is read only while its conversation is visible.
+            guard parked == nil || mode == .conversation else { return }
             if conversation?.key != Conversation.key(ref) {
                 conversation?.stop()
                 let next = Conversation.phone(ref)
@@ -1792,6 +1802,7 @@ struct PaneScreen: View {
     private func setMode(_ next: Mode) {
         guard next != mode else { return }
         mode = next
+        if parked != nil, next != .conversation { releaseConversation() }
         if next == .conversation || next == .terminal { model.showConversation(next == .conversation, current) }
         model.receipts.info("pane", "\(next)", ["pane": current.pane])
         switch next {
@@ -1814,7 +1825,7 @@ struct PaneScreen: View {
     /// in that pane there (and the phone then shows the Mac's grid, without
     /// taking it back on its own), the size button switches either way.
     private func enter(_ ref: PaneRef, claim: Bool) async {
-        guard screenVisible, phase == .active, parked == nil else { return }
+        guard screenVisible, phase == .active else { return }
         let generation = UUID()
         entryGeneration = generation
         model.present(ref)
@@ -1827,11 +1838,11 @@ struct PaneScreen: View {
                 return
             }
             view.accessory = makeAccessory(for: view)
-            view.attended = true
+            view.attended = parked == nil
             surfaceView = view
-            if claim { setOwnSize(true) }
+            if claim && parked == nil { setOwnSize(true) }
             // Opened by an activity's Reply: the terminal's own keyboard comes up.
-            if model.typeInto == ref { model.typeInto = nil; view.keyboardWanted = true }
+            if parked == nil, model.typeInto == ref { model.typeInto = nil; view.keyboardWanted = true }
         } catch {
             guard entryGeneration == generation, screenVisible else { return }
             self.error = "\(error)"
@@ -1850,12 +1861,16 @@ struct PaneScreen: View {
         surfaceView = nil
     }
 
+    private func releaseConversation() {
+        conversation?.stop()
+        conversation = nil
+    }
+
     /// Another pane in this screen's place. One just created opens on its
     /// terminal, where a new program starts; any other as it opens.
     private func switchTo(_ other: PaneRef) {
         leave()
-        conversation?.stop()
-        conversation = nil
+        releaseConversation()
         current = other
         fitZoom = 1
         mode = model.typeInto == other ? .terminal : Self.opens(other)

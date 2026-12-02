@@ -569,7 +569,11 @@ struct VigilSidebarView: View {
                     VigilCreation.shared.present(on: mac.device)
                 } label: { Label("New Workspace or Resume…", systemImage: "folder.badge.plus") }
                 if mac.device == nil {
-                    Toggle("Allow parking under memory pressure on this Mac", isOn: $allowsAutomaticParking)
+                    Toggle("Allow parking under memory pressure on this Mac", isOn: Binding(get: { allowsAutomaticParking }, set: { enabled in
+                        allowsAutomaticParking = enabled
+                        UserDefaults.standard.synchronize()
+                        DistributedNotificationCenter.default().postNotificationName(PaneParking.preferenceChanged, object: nil, userInfo: nil, deliverImmediately: true)
+                    }))
                         .help("Applies to this Mac. Only agents you enroll may park automatically when their pane is offscreen and the agent is confirmed idle.")
                 }
                 if host.machine != nil {
@@ -951,6 +955,7 @@ struct VigilSidebarView: View {
                     // A tab can move alone, from any Mac.
                     moveItem(home, anchor: anchor, part: .tab)
                 }
+                if tab.panes.count == 1, let pane = tab.panes.first { parkMenu(pane, home: home) }
                 Divider()
                 Button(role: .destructive) {
                     VigilWorkspaces.shared.closeTabFromSidebar(
@@ -1112,7 +1117,7 @@ struct VigilSidebarView: View {
                 // No emoji of its own: its agent's mark when one runs in it
                 // (VigilWire's `PaneFace`, the phone's rule too), else the
                 // glyph of where it sits.
-                if case .agent(let agent) = PaneFace.of(emoji: nil, program: pane.program), PaneAgentMark.knows(agent) {
+                if case .agent(let agent) = PaneFace.of(emoji: nil, program: pane.parking?.harness ?? pane.program), PaneAgentMark.knows(agent) {
                     PaneAgentMark(agent: agent, size: 11 * scale, tint: pane.member?.tint)
                 } else {
                     Image(systemName: pane.isDock ? "sidebar.right" : "terminal")
@@ -1239,6 +1244,7 @@ struct VigilSidebarView: View {
                     Divider()
                     pinItem(home, anchor: there, part: .pane, pinned: pane.pinned)
                 }
+                if pane.parking != nil || pane.resumeMenu != nil { Divider(); parkMenu(pane, home: home) }
                 // The ids we communicate by, each where it exists.
                 if !pane.identifiers.isEmpty {
                     Divider()
@@ -1334,18 +1340,22 @@ struct VigilSidebarView: View {
     }
 
     @ViewBuilder private func resumeItems(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
-        let there = pane.paneId ?? home.there(pane.id)
-        PaneParkMenu(standing: pane.parking, live: pane.liveConversation != nil && pane.resumeMenu != nil) { choice in
-            VigilWorkspaces.parkFromRow(choice, pane: there, on: home.device, expecting: pane.parking,
-                                        conversation: pane.liveConversation, instance: pane.resumeMenu?.instance, window: model.hostController?.window)
-        }
         if let facts = resumeFacts(pane, home: home) {
+            let there = pane.paneId ?? home.there(pane.id)
             let key = facts.accounts
             PaneResumeItems(facts: facts, title: pane.title, row: row, receipt: $resumeReceipt,
                             accounts: { try await VigilWorkspaces.accounts(agent: key.agent, device: key.mac, current: $0) }) {
                 try await VigilWorkspaces.shared.restartAgent(pane: there, device: home.device, request: Restart($0))
             }
             Divider()
+        }
+    }
+
+    @ViewBuilder private func parkMenu(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome) -> some View {
+        let there = pane.paneId ?? home.there(pane.id)
+        PaneParkMenu(standing: pane.parking, live: pane.liveConversation != nil && pane.resumeMenu != nil, policy: pane.parkPolicy) { choice in
+            VigilWorkspaces.parkFromRow(choice, pane: there, on: home.device, expecting: pane.parking,
+                                        conversation: pane.liveConversation, instance: pane.resumeMenu?.instance, window: model.hostController?.window)
         }
     }
 
@@ -1436,7 +1446,6 @@ struct VigilSidebarView: View {
             WatchMark(watches: watches.watches(paneId: pane.paneId, id: pane.id), sizes: marks) {
                 VigilWatchesPanel.show(paneId: pane.paneId, id: pane.id, title: pane.title, in: model.hostController)
             }
-            PaneParkingMark(pane.parking, sizes: marks)
             if let arrived = pane.arrived { arrivedMark([arrived]) }
             PaneProblemsMark(items: problemItems(pane), sizes: marks)
             // The shells its agent runs in the background, counted
@@ -1595,7 +1604,6 @@ struct VigilSidebarView: View {
     /// tooltip). Their antenna and their dots follow on the row.
     @ViewBuilder
     private func foldedMarks(_ panes: [VigilWorkspaces.SidebarPane]) -> some View {
-        PaneParkingMark(statuses: panes.compactMap(\.parking), sizes: marks)
         GearsMark(backgrounds: panes.compactMap(\.background), sizes: marks)
 
         WaitingMark(
@@ -1618,7 +1626,7 @@ struct VigilSidebarView: View {
         let writers = pane.liveConversation.flatMap { model.writerProblems[$0] }
         guard !pane.problems.isEmpty || writers != nil || pane.ended != nil || pane.conflict != nil else { return [] }
         let subject = PaneProblemItem.Subject(key: pane.id, title: pane.title,
-            face: .of(emoji: pane.emoji, program: pane.program), state: pane.state,
+            face: .of(emoji: pane.emoji, program: pane.parking?.harness ?? pane.program), state: pane.state,
             conversation: pane.conversationRef, note: pane.restart)
         let onScreen = !folded && TerminalController.all.contains { controller in
             controller.window?.isVisible == true && VigilBars.shared.panesOnScreen(in: controller).contains(pane.id)

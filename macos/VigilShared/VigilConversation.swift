@@ -432,6 +432,7 @@ struct ConversationView: View {
     /// terminal never changes it (the host knows its terminal).
     var ground: Color
     var keyboard = ConversationKeyboard()
+    var readOnly = false
     /// Shows the pane's terminal instead (the toggle's other side).
     let showTerminal: () -> Void
     @State private var position = ScrollPosition(idType: String.self)
@@ -478,7 +479,7 @@ struct ConversationView: View {
     private var screen: some View {
         VStack(spacing: 0) {
             rows
-            Composer(conversation: conversation, keyboardUp: keyboard.up)
+            if !readOnly { Composer(conversation: conversation, keyboardUp: keyboard.up) }
         }
         // Down: the box ends above the home indicator, its ground reaching
         // under it. Up: it ends where the keyboard begins.
