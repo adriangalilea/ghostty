@@ -182,7 +182,7 @@ struct VigilSidebarView: View {
                         // realization is where stale hit geometry lives,
                         // and this list is dozens of rows, not thousands.
                         VStack(spacing: 0) {
-                            VStack(alignment: .leading, spacing: 5) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 ForEach(macs) { mac in
                                     // Each Mac, this one first: its header,
                                     // and its workspaces as the header's
@@ -192,7 +192,7 @@ struct VigilSidebarView: View {
                                     hostHeader(mac, folded: folded)
                                     if !folded && !mac.rows.isEmpty {
                                         ThreadChildren(
-                                            level: 0, metrics: Self.macLine, spacing: 5,
+                                            level: 0, metrics: Self.macLine, spacing: 3,
                                             hovering: foldHover(mac.id),
                                             fold: { collapse.hosts.insert(mac.fold) }
                                         ) {
@@ -809,7 +809,7 @@ struct VigilSidebarView: View {
                 PaneDots(dots: collapsed ? row.states : [], sizes: marks)
             }
         }
-        .frame(height: 26 * scale)
+        .frame(height: 22 * scale)
         .padding(rowInsets(level: 0))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(rowBackground(
