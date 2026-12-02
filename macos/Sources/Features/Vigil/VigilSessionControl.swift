@@ -2,6 +2,8 @@
 import Foundation
 import CryptoKit
 import Darwin
+import GhosttyKit
+import VigilHarness
 import VigilWire
 
 /// Session edits belong to the home app's registry writer. This socket is
@@ -51,6 +53,7 @@ enum VigilSessionControl {
         var session: String?
         var input: [InputDiagnostic]?
         var status: Status?
+        var view: WorkspaceCommand.View?
         var released: [String: Move.TranscriptProof]?
         /// Revisions of the pane writers the source actually retired, captured
         /// before their daemons stopped and retained with the source burial.
@@ -147,8 +150,18 @@ enum VigilSessionControl {
                     send(.failure(nil, "invalid_request", "Expected one workspace command JSON line."), to: fd)
                     return
                 }
+                let origin: Origin
+                if request.operation == "view" {
+                    guard PaneLifeClient.signedAgent(fd) == nil else {
+                        send(.failure(request, "untrusted_peer", "Only the signed vigil-agent may request a pane's screen."), to: fd)
+                        return
+                    }
+                    origin = .screenReader
+                } else {
+                    origin = .transport
+                }
                 Task { @MainActor in
-                    let reply = await transact(request)
+                    let reply = await transact(request, origin: origin)
                     DispatchQueue.global(qos: .userInitiated).async { send(reply, to: fd) }
                 }
                 return
@@ -182,7 +195,7 @@ enum VigilSessionControl {
     @MainActor private static var underWay: Set<UUID> = []
 
     enum Origin {
-        case transport, localMove, gesture
+        case transport, localMove, gesture, screenReader
     }
 
     @MainActor
@@ -216,6 +229,13 @@ enum VigilSessionControl {
         }
         if request.operation == "status" {
             return .init(id: request.id, ok: true, code: "ok", message: "App status.", status: VigilWorkspaces.shared.status())
+        }
+        if request.operation == "view" {
+            guard origin == .screenReader, PaneLink.valid(request.anchor),
+                  request.screenSocket == VigilPaths.panes.appendingPathComponent(request.anchor + ".sock").path else {
+                return .failure(request, "unauthorized_view", "The screen read must be authorized for this Mac's pane.")
+            }
+            return readView(request)
         }
         // A handoff reads or advances one durable transfer. A retry after a lost reply
         // must see its current phase, including a release made before an app restart.
@@ -273,6 +293,36 @@ enum VigilSessionControl {
         } catch {
             return .failure(request, "receipt_failed", "Cannot durably record command: \(error.localizedDescription)")
         }
+    }
+
+    @MainActor
+    private static func readView(_ request: Request) -> Reply {
+        let pane = request.anchor
+        let views = Ghostty.SurfaceView.vigilAttachSurfaces.allObjects.filter {
+            $0.vigilHost == nil && $0.vigilAttachId == pane && $0.window != nil
+        }
+        guard let view = views.first else {
+            return .failure(request, "no_view", "No local window has a view of \(pane).")
+        }
+        guard views.count == 1 else {
+            return .failure(request, "multiple_views", "There are \(views.count) local windowed views of \(pane).")
+        }
+        guard let surface = view.surface else {
+            return .failure(request, "no_surface", "The view of \(pane) has no terminal surface.")
+        }
+        let viewport = ghostty_selection_s(
+            top_left: .init(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: .init(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            rectangle: false)
+        let size = ghostty_surface_size(surface)
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, viewport, &text) else {
+            return .failure(request, "read_failed", "Ghostty could not read the viewport of \(pane).")
+        }
+        defer { ghostty_surface_free_text(surface, &text) }
+        let bytes = UnsafeRawBufferPointer(start: text.text, count: Int(text.text_len))
+        return .init(id: request.id, ok: true, code: "ok", message: "App viewport.", pane: pane,
+                     view: .init(columns: size.columns, rows: size.rows, text: String(decoding: bytes, as: UTF8.self)))
     }
 }
 #endif
