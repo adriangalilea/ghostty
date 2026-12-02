@@ -432,7 +432,7 @@ struct ConversationView: View {
     /// terminal never changes it (the host knows its terminal).
     var ground: Color
     var keyboard = ConversationKeyboard()
-    var readOnly = false
+    var parking: PaneParking.Status?
     /// Shows the pane's terminal instead (the toggle's other side).
     let showTerminal: () -> Void
     @State private var position = ScrollPosition(idType: String.self)
@@ -461,6 +461,20 @@ struct ConversationView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
+            if parking?.parkedConversationTicket != nil {
+                VStack(alignment: .leading, spacing: 2) {
+                    if parking?.phase == .parked {
+                        Label("Parked", systemImage: "moon").font(.headline)
+                        Text("Writing a message wakes this agent.").font(.subheadline)
+                    } else {
+                        Label("Waking", systemImage: "sunrise").font(.headline)
+                    }
+                }
+                .padding(.horizontal).padding(.vertical, 8)
+                .accessibilityElement(children: .combine)
+            }
+        }
         .background(ground.ignoresSafeArea())
         .environment(\.showTerminal, showTerminal)
     }
@@ -479,7 +493,7 @@ struct ConversationView: View {
     private var screen: some View {
         VStack(spacing: 0) {
             rows
-            if !readOnly { Composer(conversation: conversation, keyboardUp: keyboard.up) }
+            if parking?.holdsTerminalInput != true { Composer(conversation: conversation, keyboardUp: keyboard.up) }
         }
         // Down: the box ends above the home indicator, its ground reaching
         // under it. Up: it ends where the keyboard begins.

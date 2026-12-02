@@ -25,6 +25,7 @@ final class VigilPaneFaces: ObservableObject {
         let conversation: String
         /// Its state as every row shows it (the seen rule applied).
         let shown: AgentState?
+        let parking: PaneParking.Status?
     }
 
     /// Every pane a view of this app shows that runs an agent, by row id
@@ -35,6 +36,8 @@ final class VigilPaneFaces: ObservableObject {
     /// other agent pane shows its terminal. Kept in the app's defaults:
     /// the choice of a pane outlives a launch, and dies with the pane.
     @Published private(set) var conversationsShown: Set<String>
+    /// Opening the terminal during one Park leaves the live pane's preference alone.
+    @Published private var parkedTerminals: [String: UUID] = [:]
     private static let conversationsKey = "vigil.paneFaces.conversation"
 
     /// The conversations followed, one per pane however many views show it
@@ -60,12 +63,20 @@ final class VigilPaneFaces: ObservableObject {
 
     /// The face `row` shows: nil for a pane that runs no agent.
     func face(of row: String) -> Face? {
-        guard agents[row] != nil else { return nil }
+        guard let agent = agents[row] else { return nil }
+        if let ticket = agent.parking?.parkedConversationTicket {
+            return parkedTerminals[row] == ticket ? .terminal : .conversation
+        }
         return conversationsShown.contains(row) ? .conversation : .terminal
     }
 
     func show(_ face: Face, in view: Ghostty.SurfaceView) {
-        guard let row = Self.row(of: view) else { return }
+        guard let row = Self.row(of: view), self.face(of: row) != face else { return }
+        if let ticket = agents[row]?.parking?.parkedConversationTicket {
+            focusAfterSwitch = view
+            parkedTerminals[row] = face == .terminal ? ticket : nil
+            return
+        }
         let next = face == .conversation ? conversationsShown.union([row]) : conversationsShown.subtracting([row])
         guard next != conversationsShown else { return }
         focusAfterSwitch = view
@@ -81,7 +92,7 @@ final class VigilPaneFaces: ObservableObject {
     }
 
     func focusReply(in view: Ghostty.SurfaceView) {
-        guard let row = Self.row(of: view), face(of: row) == .conversation else { return }
+        guard let row = Self.row(of: view), face(of: row) == .conversation, agents[row]?.parking?.holdsTerminalInput != true else { return }
         conversations[row]?.model.askReply()
     }
 
@@ -108,7 +119,7 @@ final class VigilPaneFaces: ObservableObject {
         var viewed = Set<String>()
         let hosts = Dictionary(VigilRemote.shared.hosts.map { ($0.device, $0) }, uniquingKeysWith: { a, _ in a })
         let surfaces = Ghostty.SurfaceView.vigilAttachSurfaces.allObjects
-        let visible = Set(surfaces.compactMap { view in
+        lazy var visible = Set(surfaces.compactMap { view in
             guard view.window?.occlusionState.contains(.visible) == true, !view.isHiddenOrHasHiddenAncestor else { return nil as String? }
             return Self.row(of: view)
         })
@@ -132,10 +143,12 @@ final class VigilPaneFaces: ObservableObject {
             drafts[row] = held.isEmpty ? nil : held
             if let conversation = facts?.displayedConversation?.conversation,
                facts?.glance?.parking?.holdsTerminalInput != true || visible.contains(row) {
-                next[row] = Agent(conversation: conversation, shown: facts?.shown)
+                next[row] = Agent(conversation: conversation, shown: facts?.shown, parking: facts?.glance?.parking)
             }
         }
         drafts = drafts.filter { viewed.contains($0.key) || $0.value.contains { !$0.words.isEmpty || $0.busy } }
+        let kept = parkedTerminals.filter { row, ticket in drafts[row]?.contains { $0.standing?.parkedConversationTicket == ticket } == true }
+        if kept != parkedTerminals { parkedTerminals = kept }
         if !drafts.isEmpty || !parkDrafts.isEmpty {
             if drafts.mapValues({ $0.map(\.id) }) != parkDrafts.mapValues({ $0.map(\.id) }) { parkDrafts = drafts }
         }
@@ -282,7 +295,7 @@ struct VigilPaneFace: View {
     /// The terminal's background, the conversation's ground.
     let ground: Color
     let face: VigilPaneFaces.Face?
-    let shown: AgentState?
+    let agent: VigilPaneFaces.Agent?
 
     var body: some View {
         // The viewport proposes its size to either face. A conversation's
@@ -297,7 +310,7 @@ struct VigilPaneFace: View {
         if let row = VigilPaneFaces.row(of: surfaceView), let face {
             switch face {
             case .conversation:
-                VigilPaneConversationView(row: row, surfaceView: surfaceView, shown: shown, ground: ground)
+                VigilPaneConversationView(row: row, surfaceView: surfaceView, agent: agent, ground: ground)
             case .terminal:
                 VStack {
                     HStack {
@@ -330,7 +343,7 @@ struct VigilPaneFace: View {
 private struct VigilPaneConversationView: View {
     let row: String
     @ObservedObject var surfaceView: Ghostty.SurfaceView
-    let shown: AgentState?
+    let agent: VigilPaneFaces.Agent?
     let ground: Color
     /// Taken while this view is on screen, released when it goes.
     @State private var conversation: Conversation?
@@ -339,8 +352,7 @@ private struct VigilPaneConversationView: View {
         ZStack {
             ground
             if let conversation {
-                ConversationView(conversation: conversation, shown: shown, ground: ground,
-                                 readOnly: VigilPaneFaces.shared.parkDrafts[row]?.contains { $0.standing?.holdsTerminalInput == true } == true) {
+                ConversationView(conversation: conversation, shown: agent?.shown, ground: ground, parking: agent?.parking) {
                     VigilPaneFaces.shared.show(.terminal, in: surfaceView)
                 }
             }
@@ -363,8 +375,10 @@ private struct VigilPaneConversationView: View {
             conversation = taken
             if VigilPaneFaces.shared.takeFocusAfterSwitch(in: surfaceView) ||
                 surfaceView.window?.firstResponder === surfaceView {
-                surfaceView.window?.makeFirstResponder(nil)
-                taken.askReply()
+                if agent?.parking?.holdsTerminalInput != true {
+                    surfaceView.window?.makeFirstResponder(nil)
+                    taken.askReply()
+                }
             }
         }
         .onDisappear {

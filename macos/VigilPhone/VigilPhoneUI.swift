@@ -531,6 +531,11 @@ struct TreeNodeView: View {
             }
             if let pane = node.pane, let glance = node.glance {
                 PhoneParkItems(ref: pane, glance: glance)
+            } else if node.kind == .workspace || node.kind == .tab,
+                      let host = model.host(of: node), node.pin != nil {
+                PaneParkMenu(standing: nil, live: false, policy: nil, group: { action in
+                    model.parkGroup(action, host: host, node: node)
+                }, choose: { _ in })
             }
             // The ids we communicate by, each where it exists.
             if let pane = node.paneId {
@@ -601,9 +606,9 @@ struct TreeNodeView: View {
     @ViewBuilder private var marks: some View {
         // What runs beside its agent, as the Mac's sidebar draws it: the
         // gears with their count, the antenna. A folded row: its panes'.
-        let backgrounds = (node.kind == .pane ? [node] : (folded ? node.leaves : [])).compactMap { $0.glance?.background }
-        GearsMark(backgrounds: backgrounds, sizes: Self.markSizes)
-        AntennaMark(what: backgrounds.flatMap(\.commands), sizes: Self.markSizes)
+        let glances = (node.kind == .pane ? [node] : (folded ? node.leaves : [])).compactMap(\.glance)
+        GearsMark(backgrounds: glances.compactMap(\.background), sizes: Self.markSizes)
+        AntennaMark(what: glances.filter { $0.parking?.parkedConversationTicket == nil }.flatMap { $0.background?.commands ?? [] }, sizes: Self.markSizes)
         // Its messages you have not read, or yours not handed yet.
         PhoneMessagesMark(refs: (node.kind == .pane ? [node] : (folded ? node.leaves : [])).compactMap(\.pane), sizes: Self.markSizes)
         // Watches whose verdict will reach it, in the care tone when one is
@@ -1517,13 +1522,15 @@ struct PaneScreen: View {
     init(ref: PaneRef) {
         self.ref = ref
         _current = State(initialValue: ref)
-        _mode = State(initialValue: VigilPhone.shared.typeInto == ref ? .terminal : Self.opens(ref))
+        _mode = State(initialValue: Self.opens(ref))
     }
 
     /// How a pane opens: its terminal, or its conversation when an agent
     /// runs in it and the person turned this pane to it.
     private static func opens(_ ref: PaneRef) -> Mode {
         let phone = VigilPhone.shared
+        if phone.node(for: ref)?.glance?.parking?.parkedConversationTicket != nil { return .conversation }
+        if phone.typeInto == ref { return .terminal }
         return phone.node(for: ref)?.agent == true && phone.showsConversation(ref) ? .conversation : .terminal
     }
 
@@ -1580,16 +1587,18 @@ struct PaneScreen: View {
                 PaneMessages(root: current.host.id, pane: current.pane)
                     .id(current)
             case .terminal:
-                VStack(spacing: 0) {
-                    terminal.allowsHitTesting(parked == nil)
-                    ForEach(model.parkDrafts[model.draftKey(current)] ?? []) { draft in
-                        PhoneParkComposer(draft: draft, ref: current)
-                    }
-                }
-                .onChange(of: node, initial: true) { _, _ in model.refreshParkDrafts(current) }
-                .onChange(of: model.reachable(current.host)) { _, _ in model.refreshParkDrafts(current) }
+                terminal.allowsHitTesting(parked == nil)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if mode == .terminal || mode == .conversation {
+                ForEach(model.parkDrafts[model.draftKey(current)] ?? []) { draft in
+                    PhoneParkComposer(draft: draft, ref: current)
+                }
+            }
+        }
+        .onChange(of: node, initial: true) { _, _ in model.refreshParkDrafts(current) }
+        .onChange(of: model.reachable(current.host)) { _, _ in model.refreshParkDrafts(current) }
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar { toolbar }
@@ -1608,6 +1617,13 @@ struct PaneScreen: View {
                 if mode != .conversation || phase != .active { releaseConversation() }
             }
             if screenVisible, mode == .terminal { Task { await enter(current, claim: ticket == nil) } }
+        }
+        .onChange(of: parked?.parkedConversationTicket) {
+            guard mode == .terminal || mode == .conversation else { return }
+            leave()
+            releaseConversation()
+            mode = Self.opens(current)
+            if screenVisible { Task { await show(current) } }
         }
         .onChange(of: model.typeInto) { _, ref in
             guard parked == nil, let ref, ref == current, let surfaceView else { return }
@@ -1710,7 +1726,7 @@ struct PaneScreen: View {
                 // Conversation, changes, documents, messages, terminal: the
                 // others, for a pane with an agent (its repositories come
                 // from its conversation).
-                if node?.agent == true || mode != .terminal {
+                if node?.agent == true || parked?.parkedConversationTicket != nil || mode != .terminal {
                     ForEach(Mode.allCases.filter { $0 != mode }, id: \.self) { other in
                         Button { setMode(other) } label: { Image(systemName: other.symbol) }
                             .accessibilityLabel(other.label)
@@ -1781,7 +1797,7 @@ struct PaneScreen: View {
     /// or its terminal, claimed (you opened it).
     private func show(_ ref: PaneRef) async {
         guard screenVisible, current == ref, phase == .active else { return }
-        if mode != .terminal, node?.agent == true {
+        if mode != .terminal, node?.agent == true || parked?.parkedConversationTicket != nil {
             model.present(ref)
             // A parked transcript is read only while its conversation is visible.
             guard parked == nil || mode == .conversation else { return }
@@ -1803,7 +1819,9 @@ struct PaneScreen: View {
         guard next != mode else { return }
         mode = next
         if parked != nil, next != .conversation { releaseConversation() }
-        if next == .conversation || next == .terminal { model.showConversation(next == .conversation, current) }
+        if parked?.parkedConversationTicket == nil, next == .conversation || next == .terminal {
+            model.showConversation(next == .conversation, current)
+        }
         model.receipts.info("pane", "\(next)", ["pane": current.pane])
         switch next {
         case .terminal:
@@ -1825,14 +1843,14 @@ struct PaneScreen: View {
     /// in that pane there (and the phone then shows the Mac's grid, without
     /// taking it back on its own), the size button switches either way.
     private func enter(_ ref: PaneRef, claim: Bool) async {
-        guard screenVisible, phase == .active else { return }
+        guard screenVisible, phase == .active, mode == .terminal else { return }
         let generation = UUID()
         entryGeneration = generation
         model.present(ref)
         model.receipts.info("pane", "screen", ["pane": ref.pane])
         do {
             guard let view = try await model.surface(for: ref, app: core.app, screen: true) else { error = "no surface"; return }
-            guard !Task.isCancelled, screenVisible, phase == .active,
+            guard !Task.isCancelled, screenVisible, phase == .active, mode == .terminal,
                   entryGeneration == generation, current == ref else {
                 model.receipts.info("pane", "attached after presentation ended; no claim", ["pane": ref.pane])
                 return
@@ -1873,7 +1891,7 @@ struct PaneScreen: View {
         releaseConversation()
         current = other
         fitZoom = 1
-        mode = model.typeInto == other ? .terminal : Self.opens(other)
+        mode = Self.opens(other)
         Task { await show(other) }
     }
 

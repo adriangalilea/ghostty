@@ -41,7 +41,8 @@ extension VigilWorkspaces {
         /// counts are not it); elsewhere, the processes beyond the pane's
         /// program while it is quiet.
         var sentries: [String] {
-            watchNotes + (left ?? (state != .working ? watchProcs : []))
+            guard parking?.parkedConversationTicket == nil else { return [] }
+            return watchNotes + (left ?? (state != .working ? watchProcs : []))
         }
         /// Who looks at it from off its Mac (its daemon's `viewers`).
         var lookers: [Viewer] = []
@@ -490,7 +491,8 @@ final class SidebarBuilder: @unchecked Sendable {
                 isDock: isDock,
                 emoji: pane.emoji,
                 watchNotes: leases[pane.id]?.map(\.note) ?? [],
-                watchProcs: VigilWorkspaces.watchers(facts, pane.id, program: program, managed: state != nil),
+                watchProcs: meaning?.parking?.parkedConversationTicket == nil
+                    ? VigilWorkspaces.watchers(facts, pane.id, program: program, managed: state != nil) : [],
                 left: meaning?.agent == "claude" ? (meaning?.background?.commands ?? []) : nil,
                 lookers: Viewer.parse(VigilWorkspaces.lines(facts, pane.id, "viewers").joined(separator: "\n")),
                 pinned: pane.pinned == true,
