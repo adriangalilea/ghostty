@@ -289,6 +289,10 @@ extension VigilWorkspaces {
         case .ended(let end) where end.closes && !asked && unanswered(end, in: pane):
             closeFinished([pane])
             return .accepted
+        case .ended(let end) where end.clean && end.ranAgent && !asked && unanswered(end, in: pane):
+            // The person quit the agent: the shell it leaves is there at
+            // once, its conversation's resume line typed and not entered.
+            return reopen(pane, why: why, offerResume: true)
         case .ended, .lost:
             guard asked else {
                 note(pane, Self.note(for: standing, said: nil))
@@ -405,7 +409,8 @@ extension VigilWorkspaces {
     }
 
 
-    nonisolated static func birthRequest(_ pane: Registry.Pane, session: String, provisional: Bool = false) -> PaneLife.Request {
+    nonisolated static func birthRequest(_ pane: Registry.Pane, session: String, provisional: Bool = false,
+                                         offerResume: Bool = false) -> PaneLife.Request {
         // The folder is vigild's to resolve (a missing one falls back to its
         // nearest existing parent), never this process's working directory.
         var shell: String?
@@ -419,17 +424,19 @@ extension VigilWorkspaces {
             }
         }
         let asked = PaneLife.Birth(pane: pane.id, cwd: pane.cwd, workspace: session, shellCommand: shell, argv: argv,
-                                   environment: ProcessInfo.processInfo.environment, provisional: provisional)
+                                   environment: ProcessInfo.processInfo.environment, provisional: provisional,
+                                   offerResume: offerResume && shell == nil && argv == nil)
         return .birth(asked)
     }
 
 
-    private func bear(_ pane: Registry.Pane, in workspace: String, why: String) {
+    private func bear(_ pane: Registry.Pane, in workspace: String, why: String, offerResume: Bool = false) {
         births.insert(pane.id)
         fresh.remove(pane.id)
-        daemonLog.info("pane's daemon asked for", ["pane": pane.id, "workspace": workspace, "command": pane.command, "cwd": pane.cwd, "why": why])
+        daemonLog.info("pane's daemon asked for", ["pane": pane.id, "workspace": workspace, "command": pane.command, "cwd": pane.cwd,
+                                                    "why": why, "offerResume": offerResume])
         Self.lifeQueue.async {
-            let failed = BirthAttempt(result: PaneLifeClient.settle(Self.birthRequest(pane, session: workspace))).failure
+            let failed = BirthAttempt(result: PaneLifeClient.settle(Self.birthRequest(pane, session: workspace, offerResume: offerResume))).failure
             Task { @MainActor in
                 VigilWorkspaces.shared.settled([pane.id], said: failed.map { [pane.id: $0] } ?? [:])
             }
@@ -522,9 +529,10 @@ extension VigilWorkspaces {
     /// that were waiting dial the new daemon. Its resume pointer stays: it
     /// is its agent's own word that the conversation can go on (an agent
     /// that quit by itself removed it), typed into the new shell as into
-    /// any shell born with one.
+    /// any shell born with one; with `offerResume` it is typed and not
+    /// entered (the shell a quit agent leaves: it never runs unasked).
     @discardableResult
-    func reopen(_ pane: String, why: String) -> Tended {
+    func reopen(_ pane: String, why: String, offerResume: Bool = false) -> Tended {
         guard let at = locate(pane), !at.buried else { return .unknown }
         // A birth in flight, or its old daemon still on its way out (it
         // holds the lock until it exits): kept, and done when that is over.
@@ -533,7 +541,7 @@ extension VigilWorkspaces {
             return .waiting
         }
         guard let entry = madeShell(pane, why: why) else { return .noted }
-        bear(entry, in: at.owner, why: why)
+        bear(entry, in: at.owner, why: why, offerResume: offerResume)
         return .accepted
     }
 
@@ -709,6 +717,25 @@ extension VigilWorkspaces {
                     break
                 }
                 for (id, end) in ends where finish(id, end: end, in: name) { closed = true }
+            }
+        }
+    }
+
+    /// Panes whose agent the person quit (a clean end of an agent): each
+    /// opens as a shell in its folder at once, its conversation's resume
+    /// line typed and not entered. In a turn of its own, as a close is: the
+    /// opening edits the registry.
+    func openQuitAgents(_ ids: some Sequence<String>) {
+        let ids = Array(ids)
+        guard !ids.isEmpty else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                let owner = VigilWorkspaces.shared
+                for id in ids where !owner.births.contains(id) && !owner.openAsked.contains(id) {
+                    guard case .ended(let end) = Self.standing(id), end.clean, end.ranAgent, owner.unanswered(end, in: id) else { continue }
+                    graveyardLog.info("quit agent's pane opened as a shell", ["pane": id, "run": end.run])
+                    owner.reopen(id, why: "its agent was quit", offerResume: true)
+                }
             }
         }
     }

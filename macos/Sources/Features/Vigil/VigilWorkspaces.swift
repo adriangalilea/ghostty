@@ -155,6 +155,7 @@ class VigilWorkspaces {
             // A moved pane whose daemon now exists was opened.
             self.wake(self.dormantPanes.filter { snapshot.files["panes/\($0).pid"] != nil })
             self.closeFinished(Set(left).union(self.bornUnseen).union(ends).union(self.finishedWaiting))
+            self.openQuitAgents(ends)
             // A view with no stream dials its pane's daemon.
             if !first { self.redial(listening) }
             // Gone with its spec standing: its daemon died and its program's
