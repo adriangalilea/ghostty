@@ -29,6 +29,8 @@ final class VigilFacts: @unchecked Sendable {
         var revision: UInt64 = 0
         var sidebarRevision: UInt64 = 0
         var files: [String: File] = [:]
+        /// Files added, replaced or removed since the preceding delivery.
+        var changedFiles: Set<String> = []
         var leases: [Lease] = []
         /// Panes whose pidfile names a daemon that no longer runs: one
         /// killed outright writes nothing and removes nothing, so its exit
@@ -157,11 +159,13 @@ final class VigilFacts: @unchecked Sendable {
             guard let folder = parts.first.map(String.init), Self.folders.contains(folder) else { continue }
             switch parts.count {
             case 1: rescan.insert(folder)
-            case 2: changed.insert(folder + "/" + parts[1])
+            case 2:
+                let key = folder + "/" + parts[1]
+                if Self.wanted(key) { changed.insert(key) }
             default: continue
             }
         }
-        invalidate()
+        if !changed.isEmpty || !rescan.isEmpty { invalidate() }
     }
 
     private static func wanted(_ key: String) -> Bool {
@@ -192,7 +196,9 @@ final class VigilFacts: @unchecked Sendable {
         changed.removeAll(); rescan.removeAll()
         var files = current.files
         for key in touched where Self.wanted(key) {
-            files[key] = Self.read(root + "/" + key, previous: current.files[key])
+            let previous = current.files[key]
+            let next = Self.read(root + "/" + key, previous: previous)
+            if previous != next { files[key] = next }
         }
         var leases: [Lease] = []
         for (key, file) in files where key.hasPrefix("leases/") {
@@ -240,7 +246,7 @@ final class VigilFacts: @unchecked Sendable {
                 return true
             }
         current = Snapshot(revision: current.revision + 1,
-            sidebarRevision: current.sidebarRevision + (sidebarChanged ? 1 : 0), files: files, leases: leases, gone: gone,
+            sidebarRevision: current.sidebarRevision + (sidebarChanged ? 1 : 0), files: files, changedFiles: moved, leases: leases, gone: gone,
             exits: exits)
         deliver(current)
         let elapsed = began.duration(to: .now)

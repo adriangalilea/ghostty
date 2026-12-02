@@ -386,8 +386,8 @@ extension VigilWorkspaces {
     /// Panes whose command ended between two fact revisions, long enough to
     /// be news (`CommandFact.endIsNews`).
     static func commandsEnded(from old: VigilFacts.Snapshot, to new: VigilFacts.Snapshot) -> [String] {
-        new.files.compactMap { key, file -> String? in
-            guard key.hasPrefix("panes/"), key.hasSuffix(".command"), old.files[key]?.text != file.text,
+        new.changedFiles.compactMap { key -> String? in
+            guard key.hasPrefix("panes/"), key.hasSuffix(".command"), let file = new.files[key], old.files[key]?.text != file.text,
                   let fact = CommandFact(file.text), fact.endIsNews,
                   CommandFact(old.files[key]?.text ?? "")?.ended != fact.ended
             else { return nil }

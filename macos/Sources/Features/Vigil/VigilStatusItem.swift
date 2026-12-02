@@ -7,6 +7,14 @@ import AppKit
 class VigilStatusItem: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let ghostty: Ghostty.App
+    private struct Badge: Equatable {
+        let attention: Int
+        let waiting: Int
+        let unread: Int
+        var eyeIsOpen: Bool { attention > 0 || waiting > 0 || unread > 0 }
+    }
+    private var displayedBadge: Badge?
+    private var badgeUpdatePending = false
 
     /// Sessions menu items. Shortcuts come from the ghostty config (the
     /// `vigil_*` keybind actions) via AppDelegate.syncMenuShortcuts, never
@@ -39,11 +47,11 @@ class VigilStatusItem: NSObject, NSMenuDelegate {
         statusItem.menu = menu
 
         VigilWorkspaces.shared.onAttentionChange = { [weak self] in
-            self?.updateBadge()
+            self?.scheduleBadgeUpdate()
         }
         // An agent's message to the person read or arrived: the count moves.
         NotificationCenter.default.addObserver(forName: VigilMessageStore.forYouDidChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateBadge() }
+            MainActor.assumeIsolated { self?.scheduleBadgeUpdate() }
         }
         updateBadge()
         installMainMenu()
@@ -86,6 +94,18 @@ class VigilStatusItem: NSObject, NSMenuDelegate {
         mainMenu.insertItem(holder, at: max(0, mainMenu.items.count - 1))
     }
 
+    /// Several panes can change attention in one main-queue turn. Read the
+    /// final counts once before asking AppKit to update the status item.
+    private func scheduleBadgeUpdate() {
+        guard !badgeUpdatePending else { return }
+        badgeUpdatePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.badgeUpdatePending = false
+            self.updateBadge()
+        }
+    }
+
     /// The eye opens when sessions want you, a message waits on your answer or
     /// an agent's message to you is unread: filled symbol + the count of
     /// each, one mark per meaning as every row draws them (`3`, a hand with
@@ -93,16 +113,18 @@ class VigilStatusItem: NSObject, NSMenuDelegate {
     /// so the menu bar tints it for light/dark and the open-menu highlight;
     /// the hand is drawn in the label colour at draw time for the same reason.
     private func updateBadge() {
-        guard let button = statusItem.button else { return }
         let store = VigilMessageStore.shared
         let count = VigilWorkspaces.shared.pendingCount
         let waiting = store.waitingCount
         let unread = store.unreadCount
-        let eye = NSImage(
-            systemSymbolName: count + waiting + unread > 0 ? "eye.fill" : "eye",
-            accessibilityDescription: "vigil")
-        eye?.isTemplate = true
-        button.image = eye
+        let badge = Badge(attention: count, waiting: waiting, unread: unread)
+        guard displayedBadge != badge, let button = statusItem.button else { return }
+        if displayedBadge?.eyeIsOpen != badge.eyeIsOpen {
+            let eye = NSImage(systemSymbolName: badge.eyeIsOpen ? "eye.fill" : "eye", accessibilityDescription: "vigil")
+            eye?.isTemplate = true
+            button.image = eye
+        }
+        displayedBadge = badge
         let font = NSFont.menuBarFont(ofSize: 0)
         var parts: [NSAttributedString] = []
         if count > 0 { parts.append(NSAttributedString(string: "\(count)")) }
@@ -152,8 +174,9 @@ class VigilStatusItem: NSObject, NSMenuDelegate {
         let manager = VigilWorkspaces.shared
         manager.reconcile()
 
-        if manager.pendingCount > 0 {
-            let next = NSMenuItem(title: "Go to What Needs You (\(manager.pendingCount))", action: #selector(nextSession(_:)), keyEquivalent: "")
+        let pendingCount = manager.pendingCount
+        if pendingCount > 0 {
+            let next = NSMenuItem(title: "Go to What Needs You (\(pendingCount))", action: #selector(nextSession(_:)), keyEquivalent: "")
             next.target = self
             next.image = NSImage(systemSymbolName: "bell.badge", accessibilityDescription: nil)
             menu.addItem(next)

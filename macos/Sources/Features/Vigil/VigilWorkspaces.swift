@@ -115,31 +115,34 @@ class VigilWorkspaces {
         case .slowRead(let revision, let elapsed): factsLog.warn("slow read", ["revision": revision, "elapsed": elapsed])
         }
     }, deliver: { [weak self] snapshot in
-        Task { @MainActor [weak self] in
+        // The worker delivers serially. Apply its file changes on main in
+        // that same order, including a file born and gone between UI turns.
+        DispatchQueue.main.async { [weak self] in
             guard let self, snapshot.revision > self.facts.revision else { return }
             let sidebarChanged = snapshot.sidebarRevision != self.facts.sidebarRevision
             let ended = self.facts.revision == 0 ? [] : Self.commandsEnded(from: self.facts, to: snapshot)
             // A daemon that just ended: its pidfile left the folder, or it
             // was born and gone before any snapshot showed it.
-            let left = self.facts.files.keys.filter { $0.hasPrefix("panes/") && $0.hasSuffix(".pid") && snapshot.files[$0] == nil }
+            let left = snapshot.changedFiles.filter { $0.hasPrefix("panes/") && $0.hasSuffix(".pid") && snapshot.files[$0] == nil }
                 .map { String($0.dropFirst("panes/".count).dropLast(".pid".count)) }
             self.bornUnseen = self.bornUnseen.filter { snapshot.files["panes/\($0).pid"] == nil }
             // What each pane's state became, as this thread took it: a dot
             // that lags its file is read here, never guessed (2026-10-30).
-            for (key, file) in snapshot.files where key.hasSuffix(".state") && self.facts.files[key]?.revision != file.revision {
+            for key in snapshot.changedFiles where key.hasSuffix(".state") {
+                guard let file = snapshot.files[key] else { continue }
                 factsLog.info("state taken", ["pane": String(key.dropFirst("state/".count).dropLast(".state".count)),
                                                 "state": file.text.trimmingCharacters(in: .whitespacesAndNewlines),
                                                 "revision": snapshot.revision])
             }
             // A daemon's word on how its program ended, new or changed.
-            let ends = snapshot.files.compactMap { key, file -> String? in
-                guard key.hasPrefix("panes/"), key.hasSuffix(".ended"), self.facts.files[key]?.revision != file.revision else { return nil }
+            let ends = snapshot.changedFiles.compactMap { key -> String? in
+                guard key.hasPrefix("panes/"), key.hasSuffix(".ended"), snapshot.files[key] != nil else { return nil }
                 return String(key.dropFirst("panes/".count).dropLast(".ended".count))
             }
             // A daemon that listens now: its `.up` file is new or replaced
             // (written after its socket; a pidfile comes long before).
-            let listening = snapshot.files.compactMap { key, file -> String? in
-                guard key.hasPrefix("panes/"), key.hasSuffix(".up"), self.facts.files[key]?.revision != file.revision else { return nil }
+            let listening = snapshot.changedFiles.compactMap { key -> String? in
+                guard key.hasPrefix("panes/"), key.hasSuffix(".up"), snapshot.files[key] != nil else { return nil }
                 return String(key.dropFirst("panes/".count).dropLast(".up".count))
             }
             // A daemon found gone with its pidfile still there (killed
