@@ -27,7 +27,15 @@ extension VigilWorkspaces {
                         throw CocoaError(.userCancelled, userInfo: [NSLocalizedDescriptionKey: "The agent holding this pane changed."])
                     }
                 }
-                if action == .automatic || action == .keepRunning {
+                if action == .wake && current.recoveryAvailable {
+                    guard let window else { return }
+                    let review = NSAlert()
+                    review.messageText = "Recover the saved conversation?"
+                    review.informativeText = "The provider and its relay are gone. Their exit was unconfirmed. Vigil will verify the retained native transcript and reopen this conversation in its original pane and account."
+                    review.addButton(withTitle: "Cancel")
+                    review.addButton(withTitle: "Recover conversation")
+                    guard await review.beginSheetModal(for: window) == .alertSecondButtonReturn else { return }
+                } else if action == .automatic || action == .keepRunning {
                     guard let window else { return }
                     let review = NSAlert()
                     if action == .keepRunning {
@@ -159,8 +167,13 @@ struct VigilParkedPane: View {
                 if draft.standing?.phase == .parked || draft.standing?.phase == .waking {
                     Button(draft.standing?.phase == .waking ? "Retry wake" : "Wake") { draft.act(.wake) }.disabled(draft.busy)
                 }
+                if let status = draft.standing, status.recoveryAvailable {
+                    Button("Recover saved conversation…") {
+                        VigilWorkspaces.parkFromRow(.wake, pane: status.pane, on: draft.device, expecting: status, conversation: nil, window: surface.window)
+                    }
+                }
                 if draft.standing?.phase == .requested && draft.standing?.forced != true { Button("Cancel Park") { draft.act(.cancel) }.disabled(draft.busy) }
-                if draft.standing?.phase == .parked || draft.standing?.phase == .waking || draft.standing?.forced == true {
+                if draft.standing?.recoveryAvailable != true && (draft.standing?.phase == .parked || draft.standing?.phase == .waking || draft.standing?.forced == true) {
                     Button("Take control of terminal…") { reclaim = true }.disabled(draft.busy)
                 }
             }

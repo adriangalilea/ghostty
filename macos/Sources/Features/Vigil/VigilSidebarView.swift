@@ -1336,7 +1336,12 @@ struct VigilSidebarView: View {
     @ViewBuilder private func resumeItems(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
         let there = pane.paneId ?? home.there(pane.id)
         if let parking = pane.parking, parking.phase == .requested || parking.phase == .parked || parking.phase == .waking {
-            if parking.phase == .requested && parking.forced {
+            if parking.recoveryAvailable {
+                Button("Recover saved conversation…") {
+                    VigilWorkspaces.parkFromRow(.wake, pane: there, on: home.device, expecting: parking, conversation: nil,
+                                                window: model.hostController?.window)
+                }
+            } else if parking.phase == .requested && parking.forced {
                 Text("Waiting for agent to stop")
             } else if parking.phase != .waking {
                 Button(parking.phase == .requested ? "Cancel Park" : "Wake Agent") {
