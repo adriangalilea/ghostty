@@ -140,7 +140,7 @@ final class VigilPaneFaces: ObservableObject {
             }
         }
         drafts = drafts.filter { viewed.contains($0.key) || $0.value.contains { !$0.words.isEmpty || $0.busy } }
-        let kept = parkedTerminals.filter { row, ticket in drafts[row]?.contains { $0.standing?.parkedConversationTicket == ticket } == true }
+        let kept = parkedTerminals.filter { row, ticket in next[row]?.parking?.parkedConversationTicket == ticket }
         if kept != parkedTerminals { parkedTerminals = kept }
         if !drafts.isEmpty || !parkDrafts.isEmpty {
             if drafts.mapValues({ $0.map(\.id) }) != parkDrafts.mapValues({ $0.map(\.id) }) { parkDrafts = drafts }
