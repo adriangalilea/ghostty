@@ -935,7 +935,7 @@ private struct Composer: View {
                 Button(action: submit) {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
                 }
-                .tint(Hue.yes)
+                .tint(Hue.allows)
                 .disabled(refusal != nil || sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel("Send")
             }
