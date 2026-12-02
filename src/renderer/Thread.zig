@@ -236,7 +236,15 @@ fn threadMain_(self: *Thread) !void {
     // Send an initial wakeup message so that we render right away.
     try self.wakeup.notify();
 
-    self.showCursorIfAttended();
+    // Start blinking the cursor.
+    self.cursor_h.run(
+        &self.loop,
+        &self.cursor_c,
+        cursorBlinkInterval(),
+        Thread,
+        self,
+        cursorTimerCallback,
+    );
 
     // Arm the animation timer in case the renderer already needs
     // animation wakes (e.g. custom shaders loaded at startup).
@@ -315,7 +323,12 @@ fn drainMailbox(self: *Thread) !void {
                 // Notify the renderer so it can update any state.
                 self.renderer.setVisible(v);
 
-                self.showCursorIfAttended();
+                // Note that we're explicitly today not stopping any
+                // cursor timers, draw timers, etc. These things have very
+                // little resource cost and properly maintaining their active
+                // state across different transitions is going to be bug-prone,
+                // so its easier to just let them keep firing and have them
+                // check the visible state themselves to control their behavior.
             },
 
             .focus => |v| focus: {
@@ -335,12 +348,40 @@ fn drainMailbox(self: *Thread) !void {
                 // the animation timer for the new state.
                 self.armAnimationTimer();
 
-                self.showCursorIfAttended();
+                if (!v) {
+                    // If we're not focused, then we stop the cursor blink
+                    if (self.cursor_c.state() == .active and
+                        self.cursor_c_cancel.state() == .dead)
+                    {
+                        self.cursor_h.cancel(
+                            &self.loop,
+                            &self.cursor_c,
+                            &self.cursor_c_cancel,
+                            void,
+                            null,
+                            cursorCancelCallback,
+                        );
+                    }
+                } else {
+                    // If we're focused, we immediately show the cursor again
+                    // and then restart the timer.
+                    if (self.cursor_c.state() != .active) {
+                        self.flags.cursor_blink_visible = true;
+                        self.cursor_h.run(
+                            &self.loop,
+                            &self.cursor_c,
+                            cursorBlinkInterval(),
+                            Thread,
+                            self,
+                            cursorTimerCallback,
+                        );
+                    }
+                }
             },
 
             .reset_cursor_blink => {
                 self.flags.cursor_blink_visible = true;
-                if (self.flags.visible and self.flags.focused and self.cursor_c.state() == .active) {
+                if (self.cursor_c.state() == .active) {
                     self.cursor_h.reset(
                         &self.loop,
                         &self.cursor_c,
@@ -610,16 +651,6 @@ fn animationTimerCallback(
     }
 }
 
-/// A pending blink may expire once after occlusion or focus loss. It then
-/// disarms itself. A return to the pane starts it only if it already stopped.
-fn showCursorIfAttended(self: *Thread) void {
-    if (!self.flags.visible or !self.flags.focused) return;
-    self.flags.cursor_blink_visible = true;
-    if (self.cursor_c.state() != .active) {
-        self.cursor_h.run(&self.loop, &self.cursor_c, cursorBlinkInterval(), Thread, self, cursorTimerCallback);
-    }
-}
-
 fn cursorTimerCallback(
     self_: ?*Thread,
     _: *xev.Loop,
@@ -642,7 +673,6 @@ fn cursorTimerCallback(
         return .disarm;
     };
 
-    if (!t.flags.visible or !t.flags.focused) return .disarm;
     t.flags.cursor_blink_visible = !t.flags.cursor_blink_visible;
     t.wakeup.notify() catch {};
 
@@ -654,6 +684,32 @@ fn cursorTimerCallback(
         t,
         cursorTimerCallback,
     );
+    return .disarm;
+}
+
+fn cursorCancelCallback(
+    _: ?*void,
+    _: *xev.Loop,
+    _: *xev.Completion,
+    r: xev.Timer.CancelError!void,
+) xev.CallbackAction {
+    // This makes it easier to work across platforms where different platforms
+    // support different sets of errors, so we just unify it.
+    const CancelError = xev.Timer.CancelError || error{
+        Canceled,
+        NotFound,
+        Unexpected,
+    };
+
+    _ = r catch |err| switch (@as(CancelError, @errorCast(err))) {
+        error.Canceled => {}, // success
+        error.NotFound => {}, // completed before it could cancel
+        else => {
+            log.warn("error in cursor cancel callback err={}", .{err});
+            unreachable;
+        },
+    };
+
     return .disarm;
 }
 
