@@ -532,7 +532,9 @@ final class VigilPhone: ObservableObject {
         var liveProblems: [ConversationProblem] = []
         var restartRecovery: PaneGlance?
         /// A pane's state in the words every surface uses.
-        var words: String { alive ? (state ?? .idle).words(flavor) : ended.map { "Ended, \($0.how)" } ?? "Not running" }
+        var words: String {
+            if let status = glance?.parking { return status.phase == .parked ? "Parked" : status.said }
+            return alive ? (state ?? .idle).words(flavor) : ended.map { "Ended, \($0.how)" } ?? "Not running" }
         var pane: PaneRef?
         /// The owner's grid, for the row's live preview.
         var rows: Int = 0
@@ -873,6 +875,20 @@ final class VigilPhone: ObservableObject {
         let title: String
         let message: String
     }
+    struct ParkConfirmation {
+        let action: PaneParking.Action
+        let pane: PaneRef
+        let status: PaneParking.Status
+        var button: String {
+            switch action {
+            case .automatic: "Allow automatic parking"
+            case .keepRunning: "Keep running"
+            default: "Park now"
+            }
+        }
+        var title: String { button + "?" }
+    }
+    @Published var parkConfirmation: ParkConfirmation?
     @Published var failure: Failure?
 
     // MARK: Closing: a pane or a tab, on its Mac
@@ -893,6 +909,22 @@ final class VigilPhone: ObservableObject {
     /// it: it waits in Recently closed, undoable, like a close made there.
     /// Asked first only when something runs in it; `done` once its Mac
     /// committed it.
+    func park(_ ref: PaneRef, action: PaneParking.Action, expecting: PaneParking.Status? = nil) async throws -> PaneParking.Status {
+        let data = try await VigilLink.call(linked(), device: ref.host.id, .park(ref.pane, request: .init(action, expecting: expecting)))
+        return try JSONDecoder().decode(PaneParking.Status.self, from: data)
+    }
+
+    /// Drafts belong to the pane, host and original recipient. They survive
+    /// switching screens and are removed only after Send or Discard.
+    @Published var parkDrafts: [String: PaneParking.Draft] = [:]
+    func draftKey(_ ref: PaneRef) -> String { ref.host.id + "/" + ref.pane }
+
+    func sendParkDraft(_ ref: PaneRef, draft: PaneParking.Draft) async throws {
+        _ = try await VigilLink.call(linked(), device: ref.host.id, .parkDraft(ref.pane, draft))
+        let key = draftKey(ref)
+        if parkDrafts[key]?.post == draft.post { parkDrafts[key] = nil }
+    }
+
     func restart(_ ref: PaneRef, request: Restart) async throws -> Restart.Answer {
         let data = try await VigilLink.call(linked(), device: ref.host.id, .restart(ref.pane, request: request))
         return try JSONDecoder().decode(Restart.Answer.self, from: data)
@@ -1050,6 +1082,7 @@ final class VigilPhone: ObservableObject {
                     // The one rule every surface names a pane by (VigilWire's `title`).
                     let title = dir.title(of: p)
                     let alive = truth?.alive ?? false
+                    let parking = truth?.glance?.parking
                     let path = dir.path(of: p.id) ?? title
                     return Node(id: "\(sid)/\(p.id)", kind: .pane, title: title, emoji: p.emoji,
                                 state: truth?.shown,
@@ -1062,10 +1095,10 @@ final class VigilPhone: ObservableObject {
                                 continuation: s.offlineContinuations?[p.id],
                                 agent: alive && Program.runsAgent(truth?.tree ?? []),
                                 face: PaneFace.of(emoji: p.emoji, program: alive ? Program.agent(in: truth?.tree ?? []) : nil),
-                                glance: alive ? truth?.meaning : nil,
+                                glance: parking != nil ? truth?.glance : (alive ? truth?.meaning : nil),
                                 liveProblems: truth?.liveProblems ?? [],
                                 restartRecovery: truth?.glance?.isRestartRecovery == true ? truth?.glance : nil,
-                                pane: alive ? PaneRef(host: host, pane: p.id, title: path) : nil,
+                                pane: alive || parking != nil ? PaneRef(host: host, pane: p.id, title: path) : nil,
                                 rows: truth?.grid?.rows ?? 0, cols: truth?.grid?.cols ?? 0,
                                 sizeOwner: truth?.owner ?? "",
                                 path: path,

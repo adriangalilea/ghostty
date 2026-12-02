@@ -58,9 +58,7 @@ extension VigilWorkspaces {
                     let review = NSAlert()
                     review.alertStyle = .warning
                     review.messageText = "Park this agent now?"
-                    review.informativeText = (current.risks + [
-                        "The running process will stop. Unsent input, in-memory permissions and work held only in this process may be lost. The native conversation will be retained."
-                    ]).joined(separator: "\n\n")
+                    review.informativeText = current.risks.joined(separator: "\n\n")
                     review.addButton(withTitle: "Cancel")
                     review.addButton(withTitle: "Park now")
                     guard await review.beginSheetModal(for: window) == .alertSecondButtonReturn else { return }
