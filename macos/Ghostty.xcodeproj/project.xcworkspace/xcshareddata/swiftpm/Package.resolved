@@ -69,7 +69,7 @@
       "location" : "https://github.com/adriangalilea/swift-senses",
       "state" : {
         "branch" : "main",
-        "revision" : "4a59aaa2b36850cbd87ab128082b401bfc3464c5"
+        "revision" : "6b939d98109bfc70b958aafee7466ce246bbd99f"
       }
     },
     {
@@ -77,8 +77,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/adriangalilea/swift-utils",
       "state" : {
-        "revision" : "2c5ab3678d18e1ac4a1dfdf072ab580de3cb77d3",
-        "version" : "0.119.1"
+        "revision" : "052b00fab613048c980911823e2f99dcc8c813f1",
+        "version" : "0.119.2"
       }
     }
   ],
