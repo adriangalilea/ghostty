@@ -300,6 +300,7 @@ struct PinnedList: View {
             Spacer(minLength: 4)
             if node.kind != .pane { PaneDots(dots: node.cluster, sizes: TreeNodeView.markSizes) }
         }
+        .opacity(ParkedFade.of(node.leaves.map { $0.glance?.parking }))
         .padding(.vertical, 3)
         .contentShape(Rectangle())
     }

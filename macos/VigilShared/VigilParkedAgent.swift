@@ -1,6 +1,22 @@
 import SwiftUI
 import VigilWire
 
+/// A row whose every pane is parked recedes, so what runs stands out: a
+/// pane's row, a tab's when all its panes are, a workspace's when all of
+/// its are. One rule for the Mac's sidebar and the phone's tree. Hovering
+/// a row on the Mac brings it back to full strength.
+enum ParkedFade {
+    static let opacity = 0.45
+
+    static func dims(_ panes: [PaneParking.Status?]) -> Bool {
+        !panes.isEmpty && panes.allSatisfy { $0?.phase == .parked }
+    }
+
+    static func of(_ panes: [PaneParking.Status?], hovered: Bool = false) -> Double {
+        dims(panes) && !hovered ? opacity : 1
+    }
+}
+
 /// Both apps recheck the selected conversation at its home before acting.
 enum ParkChoice {
 

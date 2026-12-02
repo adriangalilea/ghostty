@@ -861,7 +861,8 @@ struct VigilSidebarView: View {
             }
         }
         .help("\(row.label) (\(row.id)) · \(row.stateTag)")
-        .opacity(hintFade(id) * dragSourceFade(.session(id)))
+        .opacity(hintFade(id) * dragSourceFade(.session(id))
+                 * ParkedFade.of(row.tabs.flatMap(\.panes).map(\.parking), hovered: rowHovered(id)))
         .overlay {
             if model.dropTarget == id {
                 RoundedRectangle(cornerRadius: 4)
@@ -968,7 +969,8 @@ struct VigilSidebarView: View {
             ? "Cold tab: its processes run in their daemons; click to swap it into this window."
             : tab.title)
         .opacity(hintFade(tab.id)
-            * (tab.anchor.map { dragSourceFade(.tab(session: session, anchor: $0)) } ?? 1))
+            * (tab.anchor.map { dragSourceFade(.tab(session: session, anchor: $0)) } ?? 1)
+            * ParkedFade.of(tab.panes.map(\.parking), hovered: rowHovered(tab.id)))
         .overlay {
             if let anchor = tab.anchor, model.dropTarget == "tab-\(anchor)" {
                 RoundedRectangle(cornerRadius: 4)
@@ -1268,7 +1270,8 @@ struct VigilSidebarView: View {
             }
         }
         .opacity(hintFade(id)
-            * (pane.paneId.map { dragSourceFade(.pane(session: session, paneId: $0, isDock: pane.isDock)) } ?? 1))
+            * (pane.paneId.map { dragSourceFade(.pane(session: session, paneId: $0, isDock: pane.isDock)) } ?? 1)
+            * ParkedFade.of([pane.parking], hovered: rowHovered(id)))
         .overlay(alignment: .leading) { hintChip(id, depth: level) }
         // Its thread is open in a right bar: the row says so, as the
         // thread's head names the row.
