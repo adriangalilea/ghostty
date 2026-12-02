@@ -26,6 +26,8 @@ final class VigilPaneFaces: ObservableObject {
         /// Its state as every row shows it (the seen rule applied).
         let shown: AgentState?
         let parking: PaneParking.Status?
+        var preview: String? = nil
+        var pairing: String? = nil
     }
 
     /// Every pane a view of this app shows that runs an agent, by row id
@@ -43,6 +45,7 @@ final class VigilPaneFaces: ObservableObject {
     /// The conversations followed, one per pane however many views show it
     /// (a mirror in another window shares it), with how many show it.
     private var conversations: [String: (model: Conversation, views: Int)] = [:]
+    private var visible = Set<String>()
     /// Only the viewport where the person pressed the switch takes focus.
     private weak var focusAfterSwitch: Ghostty.SurfaceView?
     private var pending = false
@@ -117,6 +120,15 @@ final class VigilPaneFaces: ObservableObject {
         var viewed = Set<String>()
         let hosts = Dictionary(VigilRemote.shared.hosts.map { ($0.device, $0) }, uniquingKeysWith: { a, _ in a })
         let surfaces = Ghostty.SurfaceView.vigilAttachSurfaces.allObjects
+        visible = Set(ConversationViewport.mounted.allObjects.compactMap { view in
+            guard !NSApp.isHidden, let window = view.window, window.isVisible, !window.isMiniaturized,
+                  window.occlusionState.contains(.visible), !view.isHiddenOrHasHiddenAncestor
+            else { return nil }
+            return view.row
+        })
+        for (row, held) in conversations {
+            if visible.contains(row) { held.model.start() } else { held.model.stop() }
+        }
         for view in surfaces {
             guard let id = view.vigilAttachId, let row = Self.row(of: view), viewed.insert(row).inserted else { continue }
             let facts: Directory.Facts?
@@ -136,7 +148,8 @@ final class VigilPaneFaces: ObservableObject {
             held.removeAll { $0.finished }
             drafts[row] = held.isEmpty ? nil : held
             if let conversation = facts?.displayedConversation?.conversation {
-                next[row] = Agent(conversation: conversation, shown: facts?.shown, parking: facts?.glance?.parking)
+                next[row] = Agent(conversation: conversation, shown: facts?.shown, parking: facts?.glance?.parking,
+                                  preview: facts?.glance?.said ?? facts?.glance?.prompt, pairing: pairing)
             }
         }
         drafts = drafts.filter { viewed.contains($0.key) || $0.value.contains { !$0.words.isEmpty || $0.busy } }
@@ -154,8 +167,9 @@ final class VigilPaneFaces: ObservableObject {
             conversations[row] = (held.model, held.views + 1)
             return held.model
         }
-        let model = Conversation(key: row, pane: VigilRemote.split(row)?.name ?? row, source: VigilPaneConversation.source(row: row))
-        model.start()
+        let model = Conversation(key: row, pane: VigilRemote.split(row)?.name ?? row, source: VigilPaneConversation.source(row: row),
+                                 previewScope: "\(row)/\(agents[row]?.pairing ?? "")")
+        if visible.contains(row) { model.start() }
         conversations[row] = (model, 1)
         conversationLog.info("following", ["pane": row])
         return model
@@ -257,7 +271,7 @@ enum VigilPaneConversation {
                     for await step in hub.feedSteps(device: device, pane: pane, from: cursor) {
                         if let message = step.message {
                             switch message {
-                            case .snapshot(let snapshot): cursor = snapshot.cursor
+                            case .snapshot(let snapshot): cursor = snapshot.issue == nil ? snapshot.cursor : nil
                             case .entries(_, let at): cursor = at
                             case .live, .queued: break
                             }
@@ -342,17 +356,26 @@ private struct VigilPaneConversationView: View {
     /// Taken while this view is on screen, released when it goes.
     @State private var conversation: Conversation?
 
+    private var preview: ConversationPreview {
+        ConversationPreview(scope: "\(row)/\(agent?.pairing ?? "")", conversation: agent?.conversation, glance: agent?.preview,
+                            screen: { surfaceView.cachedVisibleContents.get() })
+    }
+
     var body: some View {
         ZStack {
             ground
             if let conversation {
                 ConversationView(conversation: conversation, shown: agent?.shown, ground: ground, parking: agent?.parking,
-                                 hasParkEditor: VigilPaneFaces.shared.parkDrafts[row]?.contains(where: \.showsEditor) == true) {
+                                 hasParkEditor: VigilPaneFaces.shared.parkDrafts[row]?.contains(where: \.showsEditor) == true,
+                                 preview: preview) {
                     VigilPaneFaces.shared.show(.terminal, in: surfaceView)
                 }
+            } else {
+                preview
             }
         }
         .environment(\.colorScheme, Self.scheme(of: ground))
+        .background(ConversationViewport(row: row))
         .overlay(alignment: .topTrailing) {
             if agent?.parking?.parkedConversationTicket == nil {
                 terminalButton
@@ -394,4 +417,27 @@ private struct VigilPaneConversationView: View {
         let luminance = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
         return luminance < 0.5 ? .dark : .light
     }
+}
+
+/// AppKit knows whether this particular drawing of the conversation is on
+/// screen, including attached views in hidden tabs and occluded mirrors.
+private struct ConversationViewport: NSViewRepresentable {
+    let row: String
+    static let mounted = NSHashTable<View>.weakObjects()
+
+    final class View: NSView {
+        var row = ""
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); VigilPaneFaces.shared.refreshSoon() }
+        override func viewDidHide() { super.viewDidHide(); VigilPaneFaces.shared.refreshSoon() }
+        override func viewDidUnhide() { super.viewDidUnhide(); VigilPaneFaces.shared.refreshSoon() }
+    }
+
+    func makeNSView(context: Context) -> View {
+        let view = View()
+        view.row = row
+        Self.mounted.add(view)
+        return view
+    }
+
+    func updateNSView(_ view: View, context: Context) {}
 }

@@ -83,6 +83,7 @@ final class Conversation: ObservableObject {
     let key: String
     /// The pane's daemon id on its Mac, as the log names it.
     let pane: String
+    let previewScope: String
     private let source: ConversationSource
     /// The conversation as one fold over its feed (VigilWire's `FeedState`):
     /// the rows, the broker's facts, the queue, and the rules every drawing
@@ -95,6 +96,7 @@ final class Conversation: ObservableObject {
     var live: FeedLive? { state.live }
     /// Older rows exist on the Mac (paged when the top is reached).
     @Published private(set) var earlier = false
+    private var previousEnd: UInt64?
     /// Why nothing arrives now (out of reach, refused, no conversation);
     /// nil while the feed is followed.
     @Published private(set) var waiting: String?
@@ -113,7 +115,8 @@ final class Conversation: ObservableObject {
     /// every row laid out to anchor the view at its bottom. Rows held beyond
     /// those drawn are revealed as the top comes into view, before asking
     /// the Mac.
-    @Published private(set) var drawn = Feed.page
+    @Published private(set) var drawn = Conversation.initialRows
+    private static let initialRows = Feed.openingRows
     static let page = Feed.page
     /// The rows drawn, oldest first.
     var visible: ArraySlice<FeedEntry> { entries.suffix(drawn) }
@@ -123,11 +126,13 @@ final class Conversation: ObservableObject {
     private var index: [String: Int] { state.index }
     private var cursor: FeedCursor?
     private var task: Task<Void, Never>?
+    var following: Bool { task != nil }
 
-    init(key: String, pane: String, source: ConversationSource) {
+    init(key: String, pane: String, source: ConversationSource, previewScope: String? = nil) {
         self.key = key
         self.pane = pane
         self.source = source
+        self.previewScope = previewScope ?? key
     }
 
     // MARK: The request standing
@@ -201,7 +206,8 @@ final class Conversation: ObservableObject {
                 guard !Task.isCancelled, let self else { return }
                 switch step {
                 case .message(let message):
-                    waiting = nil
+                    if case .snapshot = message { waiting = nil }
+                    if case .entries = message { waiting = nil }
                     receive(message)
                 case .waiting(let why):
                     waiting = why
@@ -232,6 +238,11 @@ final class Conversation: ObservableObject {
                 return
             }
             let firstVisible = conversation == snapshot.conversation ? visible.first?.id : nil
+            if let issue = snapshot.issue {
+                waiting = issue
+                if conversation == nil || conversation == snapshot.conversation { return }
+            }
+            previousEnd = snapshot.previousEnd
             // A reconnected feed sends its tail again. Keep the pages before
             // that tail when it overlaps the same transcript and parser.
             let prefix: [FeedEntry]
@@ -248,15 +259,17 @@ final class Conversation: ObservableObject {
             state.prepend(prefix)
             readOffer()
             pageError = nil
-            drawn = firstVisible.flatMap { index[$0] }.map { max(Self.page, entries.count - $0) } ?? Self.page
+            drawn = firstVisible.flatMap { index[$0] }.map { max(Self.initialRows, entries.count - $0) } ?? Self.initialRows
             revision += 1
             opened = true
+            ConversationPreview.remember(snapshot.entries, scope: previewScope, conversation: snapshot.conversation)
             source.log.info("feed", "snapshot", [
                 "pane": pane, "agent": snapshot.agent, "entries": snapshot.entries.count, "earlier": snapshot.earlier,
             ])
         case .entries(let changed, let at):
             cursor = at
             state.apply(message)
+            ConversationPreview.remember(Array(entries.suffix(Self.page)), scope: previewScope, conversation: at.conversation)
             if let reply, reply.failed == nil, changed.contains(where: { FeedState.carries($0, reply.text) }) { self.reply = nil }
             revision += 1
         case .live:
@@ -287,17 +300,19 @@ final class Conversation: ObservableObject {
 
     /// One page from the Mac before the oldest row held; false when none came.
     private func pageEarlier() async -> Bool {
-        guard earlier, !paging, let first = entries.first, let conversation else { return false }
+        guard earlier, !paging, let conversation, entries.first != nil || previousEnd != nil else { return false }
         paging = true
         pageError = nil
         defer { paging = false }
         do {
-            let page = try await source.earlier(FeedEarlier(conversation: conversation, before: first.id))
+            let first = entries.first
+            let page = try await source.earlier(FeedEarlier(conversation: conversation, before: first?.id ?? "", lineEnd: first?.lineEnd ?? previousEnd))
             // Another conversation arrived meanwhile: this page is not its.
             guard self.conversation == conversation else { return false }
             let fresh = state.prepend(page.entries)
             drawn += fresh
             earlier = page.earlier
+            previousEnd = nil
             source.log.info("feed", "earlier page", ["pane": pane, "entries": fresh, "more": page.earlier])
             return fresh > 0
         } catch {
@@ -438,6 +453,53 @@ struct ConversationKeyboard: Equatable {
     var lift: CGFloat = 0
 }
 
+/// Words already on this device. Both hosts draw these while opening the feed.
+struct ConversationPreview: View {
+    private static let words: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    static func remember(_ entries: [FeedEntry], scope: String, conversation: String) {
+        for entry in entries.reversed() {
+            let text: String
+            switch entry.body {
+            case .prompt(let prompt): text = prompt.text.text
+            case .reply(let clip): text = clip.text
+            default: continue
+            }
+            if text.isEmpty { continue }
+            words.setObject(String(text.suffix(1500)) as NSString, forKey: "\(scope)/\(conversation)" as NSString)
+            return
+        }
+    }
+
+    let scope: String
+    let conversation: String?
+    var glance: String?
+    var screen: () -> String = { "" }
+    var waiting: String?
+
+    func status(_ waiting: String?) -> Self {
+        var preview = self
+        preview.waiting = waiting
+        return preview
+    }
+
+    var body: some View {
+        let saved = conversation.flatMap { Self.words.object(forKey: "\(scope)/\($0)" as NSString) as String? }
+        let text = saved ?? glance ?? String(screen().trimmingCharacters(in: .whitespacesAndNewlines).suffix(1500))
+        VStack(alignment: .leading, spacing: 8) {
+            if !text.isEmpty { Text(verbatim: text).lineLimit(16).textSelection(.enabled) }
+            if let waiting { Text(waiting).font(.footnote).foregroundStyle(.secondary) }
+            else if text.isEmpty { Text("Opening conversation…").font(.footnote).foregroundStyle(.secondary) }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+    }
+}
+
 struct ConversationView: View {
     @ObservedObject var conversation: Conversation
     /// The pane's state as every row shows it (its Mac's directory, the
@@ -449,10 +511,12 @@ struct ConversationView: View {
     var keyboard = ConversationKeyboard()
     var parking: PaneParking.Status?
     var hasParkEditor = false
+    let preview: ConversationPreview
     /// Shows the pane's terminal instead (the toggle's other side).
     let showTerminal: () -> Void
     @State private var position = ScrollPosition(idType: String.self)
     @State private var atBottom = true
+    @State private var readingEarlier = false
     /// Where each row is and what the list shows, checked after every
     /// layout: rows held and none on screen is a blank list, said in the log.
     @State private var witness = ListWitness()
@@ -488,18 +552,13 @@ struct ConversationView: View {
 
     private var content: some View {
         Group {
-            if conversation.opened {
+            if conversation.opened && (!conversation.entries.isEmpty || !conversation.earlier) {
                 screen
-            } else if let why = conversation.waiting {
-                ContentUnavailableView {
-                    Label("No conversation", systemImage: "text.bubble")
-                } description: {
-                    Text(why)
-                } actions: {
-                    Button("Show the terminal", action: showTerminal).buttonStyle(.ink)
-                }
             } else {
-                ProgressView("Reading the conversation…")
+                VStack {
+                    preview.status(conversation.waiting)
+                    if conversation.more { EarlierRow(conversation: conversation, scrolling: false) }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -536,7 +595,7 @@ struct ConversationView: View {
             // nothing, blank until reopened (2026-10-27: scrolled to 4980 of
             // a 5763 pt list, no row there).
             VStack(alignment: .leading, spacing: 12) {
-                if conversation.more { EarlierRow(conversation: conversation) }
+                if conversation.more { EarlierRow(conversation: conversation, scrolling: readingEarlier) }
                 ForEach(conversation.visible) { entry in
                     EntryRow(entry: entry, conversation: conversation)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { framed(entry.id, $0) }
@@ -579,6 +638,9 @@ struct ConversationView: View {
             .padding(.vertical, 12)
         }
         .scrollDismissesKeyboard(.interactively)
+        .onScrollPhaseChange { _, phase in
+            readingEarlier = phase == .interacting || phase == .decelerating
+        }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
         // A reader at the newest row stays there as rows arrive and the
@@ -690,6 +752,7 @@ struct ConversationView: View {
 /// The top of what is held: older rows load as it comes into view.
 private struct EarlierRow: View {
     @ObservedObject var conversation: Conversation
+    let scrolling: Bool
     var body: some View {
         HStack {
             Spacer()
@@ -703,7 +766,9 @@ private struct EarlierRow: View {
             } else {
                 // When it is on screen, never merely built: in a stack that
                 // is not lazy, onAppear fires at once and would ask every page.
-                ProgressView().onScrollVisibilityChange { shown in if shown { conversation.loadEarlier() } }
+                Button("Earlier messages") { conversation.loadEarlier() }
+                    .font(.footnote).buttonStyle(.plain)
+                    .onScrollVisibilityChange { shown in if shown && scrolling { conversation.loadEarlier() } }
             }
             Spacer()
         }

@@ -44,7 +44,12 @@ extension Conversation {
     }
 
     /// Its Mac and its pane: the conversation a pane screen holds.
-    static func key(_ ref: PaneRef) -> String { "\(ref.host.id)/\(ref.pane)" }
+    static func key(_ ref: PaneRef) -> String { VigilPhone.shared.draftKey(ref) }
+
+    static func preview(_ ref: PaneRef) -> ConversationPreview {
+        let glance = VigilPhone.shared.node(for: ref)?.glance
+        return ConversationPreview(scope: key(ref), conversation: glance?.conversation, glance: glance?.said ?? glance?.prompt)
+    }
 }
 
 /// A conversation on the phone's pane screen: the shared screen, given the
@@ -67,6 +72,7 @@ struct PhoneConversationView: View {
             keyboard: ConversationKeyboard(up: keyboard.inset > 0, lift: keyboard.aboveSafeArea),
             parking: phone.node(for: ref)?.glance?.parking,
             hasParkEditor: phone.parkDrafts[phone.draftKey(ref)]?.contains(where: \.showsEditor) == true,
+            preview: Conversation.preview(ref),
             showTerminal: showTerminal)
         // An activity's Reply: the box takes the keyboard.
         .onReceive(phone.$typeInto) { asked in

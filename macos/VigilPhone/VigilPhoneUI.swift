@@ -1550,7 +1550,7 @@ struct PaneScreen: View {
                 if let conversation {
                     PhoneConversationView(conversation: conversation, ref: current) { setMode(.terminal) }
                 } else {
-                    ProgressView()
+                    Conversation.preview(current)
                 }
             case .changes:
                 // A quote lands in the reply box, and the conversation shows.
@@ -1661,7 +1661,7 @@ struct PaneScreen: View {
                 surfaceView?.keyboardWanted = false
                 surfaceView?.attended = false
                 ownSize = false
-                if parked != nil { conversation?.stop() }
+                conversation?.stop()
             case .active:
                 guard screenVisible else { return }
                 if mode == .conversation { Task { await show(current) } }
@@ -1799,7 +1799,7 @@ struct PaneScreen: View {
         if mode != .terminal {
             model.present(ref)
             // A parked transcript is read only while its conversation is visible.
-            guard parked == nil || mode == .conversation else { return }
+            guard mode == .conversation else { return }
             if conversation?.key != Conversation.key(ref) {
                 conversation?.stop()
                 let next = Conversation.phone(ref)
@@ -1816,7 +1816,7 @@ struct PaneScreen: View {
     private func setMode(_ next: Mode) {
         guard next != mode else { return }
         mode = next
-        if parked != nil, next != .conversation { releaseConversation() }
+        if next != .conversation { conversation?.stop() }
         if parked?.parkedConversationTicket == nil, next == .conversation || next == .terminal {
             model.showConversation(next == .conversation, current)
         }
@@ -1826,11 +1826,11 @@ struct PaneScreen: View {
             Task { await enter(current, claim: true) }
         case .conversation:
             leave()
+            if conversation?.key != Conversation.key(current) { conversation = Conversation.phone(current) }
             Task { await show(current) }
         case .changes, .documents, .messages:
-            // The conversation stays followed underneath: a quote goes to its box.
             leave()
-            if conversation == nil { Task { await show(current) } }
+            model.present(current)
         }
     }
 
