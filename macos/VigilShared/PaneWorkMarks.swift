@@ -153,7 +153,8 @@ struct PaneProblemsMark: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(items.count) pane problems")
             .help(items.map { $0.problem.title }.joined(separator: "\n"))
-            .inkPopover(isPresented: $showing) {
+            // The card is the popover's whole body: one surface, one padding.
+            .inkPopover(isPresented: $showing, attachment: .arrow()) {
                 let current = items.first(where: { $0.id == selected }) ?? first
                 VStack(alignment: .leading, spacing: 0) {
                     if items.count > 1 && (!grouped || selected != nil) {
@@ -205,7 +206,7 @@ struct PaneProblemsMark: View {
             }, in: "Affected panes", count: { "\($0) panes" })
         }
         if showReceipt { return panel }
-        return panel.details("Details") {
+        return panel.content {
             VStack(alignment: .leading, spacing: .inkGap) {
                 Text(item.problem.says).inkText(.body)
                 ForEach(item.problem.fix, id: \.self) { Text($0).inkText(.detail) }
@@ -255,7 +256,7 @@ struct PaneProblemsMark: View {
                     feedback.perform(.relay(id), for: item, progress: "Restarting relay…")
                 }] + alongside)
             }
-            return Offered(acts: [NoticeAct("Restart manually…") { manualRestart = item.operationID }] + alongside)
+            return Offered(acts: [NoticeAct("How to restart…") { manualRestart = item.operationID }] + alongside)
         }
         if item.problem.needsManualResume, let command = item.subject.conversation?.manualResumeCommand {
             if copied == item.operationID {
