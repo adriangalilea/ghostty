@@ -202,7 +202,13 @@ extension Ghostty {
                     surfaceView: surfaceView,
                     dragHandle: ghostty.config.dragHandle,
                 )
-                if let note = surfaceView.vigilNote {
+                let drafts = row.flatMap { faces.parkDrafts[$0] } ?? []
+                if !drafts.isEmpty {
+                    VStack(alignment: .leading) {
+                        ForEach(drafts) { VigilParkedPane(draft: $0, surface: surfaceView) }
+                        Spacer()
+                    }.padding(6)
+                } else if let note = surfaceView.vigilNote {
                     VStack {
                         HStack {
                             Button { VigilWorkspaces.shared.noteAsked(surfaceView) } label: {
@@ -226,7 +232,7 @@ extension Ghostty {
                     .padding(6)
                     .help(note.explains)
                 }
-                if surfaceView.vigilHost != nil, surfaceView.vigilNote == nil,
+                if drafts.isEmpty, surfaceView.vigilHost != nil, surfaceView.vigilNote == nil,
                    surfaceView.vigilTransportState != 1 || surfaceView.vigilInputPending {
                     VStack {
                         HStack {

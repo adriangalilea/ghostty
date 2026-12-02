@@ -53,6 +53,7 @@ struct VigilSidebarView: View {
             if inside { hoveredFold = id } else if hoveredFold == id { hoveredFold = nil }
         }
     }
+    @AppStorage(PaneParking.automaticPreference) private var allowsAutomaticParking = false
     @AppStorage(VigilFollowMode.key) private var followModeRaw = VigilFollowMode.summon.rawValue
 
     private var followMode: VigilFollowMode { VigilFollowMode(rawValue: followModeRaw) ?? .summon }
@@ -567,6 +568,10 @@ struct VigilSidebarView: View {
                 Button {
                     VigilCreation.shared.present(on: mac.device)
                 } label: { Label("New Workspace or Resume…", systemImage: "folder.badge.plus") }
+                if mac.device == nil {
+                    Toggle("Allow parking under memory pressure on this Mac", isOn: $allowsAutomaticParking)
+                        .help("Applies to this Mac. Only agents you enroll may park automatically when their pane is offscreen and the agent is confirmed idle.")
+                }
                 if host.machine != nil {
                     Divider()
                     Button {
@@ -1329,8 +1334,37 @@ struct VigilSidebarView: View {
     }
 
     @ViewBuilder private func resumeItems(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
+        let there = pane.paneId ?? home.there(pane.id)
+        if let parking = pane.parking, parking.phase == .requested || parking.phase == .parked || parking.phase == .waking {
+            if parking.phase == .requested && parking.forced {
+                Text("Waiting for agent to stop")
+            } else if parking.phase != .waking {
+                Button(parking.phase == .requested ? "Cancel Park" : "Wake Agent") {
+                    VigilWorkspaces.parkFromRow(parking.phase == .requested ? .cancel : .wake, pane: there, on: home.device,
+                                                expecting: parking, conversation: nil, window: model.hostController?.window)
+                }
+            } else { Text("Waking agent…") }
+        } else if let live = pane.liveConversation {
+            Button("Park on next quit") {
+                VigilWorkspaces.parkFromRow(.request, pane: there, on: home.device, expecting: nil, conversation: live,
+                                            window: model.hostController?.window)
+            }
+            Button("Park now…") {
+                VigilWorkspaces.parkFromRow(.force, pane: there, on: home.device, expecting: nil, conversation: live,
+                                            window: model.hostController?.window)
+            }
+        }
+        if pane.liveConversation != nil || pane.parking != nil {
+            Button("Park automatically under memory pressure…") {
+                VigilWorkspaces.parkFromRow(.automatic, pane: there, on: home.device, expecting: pane.parking,
+                                            conversation: pane.liveConversation, window: model.hostController?.window)
+            }
+            Button("Keep running") {
+                VigilWorkspaces.parkFromRow(.keepRunning, pane: there, on: home.device, expecting: pane.parking,
+                                            conversation: pane.liveConversation, window: model.hostController?.window)
+            }
+        }
         if let facts = resumeFacts(pane, home: home) {
-            let there = pane.paneId ?? home.there(pane.id)
             let key = facts.accounts
             PaneResumeItems(facts: facts, title: pane.title, row: row, receipt: $resumeReceipt,
                             accounts: { try await VigilWorkspaces.accounts(agent: key.agent, device: key.mac, current: $0) }) {
@@ -1427,6 +1461,7 @@ struct VigilSidebarView: View {
             WatchMark(watches: watches.watches(paneId: pane.paneId, id: pane.id), sizes: marks) {
                 VigilWatchesPanel.show(paneId: pane.paneId, id: pane.id, title: pane.title, in: model.hostController)
             }
+            PaneParkingMark(pane.parking, sizes: marks)
             if let arrived = pane.arrived { arrivedMark([arrived]) }
             PaneProblemsMark(items: problemItems(pane), sizes: marks)
             // The shells its agent runs in the background, counted
@@ -1585,6 +1620,7 @@ struct VigilSidebarView: View {
     /// tooltip). Their antenna and their dots follow on the row.
     @ViewBuilder
     private func foldedMarks(_ panes: [VigilWorkspaces.SidebarPane]) -> some View {
+        PaneParkingMark(statuses: panes.compactMap(\.parking), sizes: marks)
         GearsMark(backgrounds: panes.compactMap(\.background), sizes: marks)
 
         WaitingMark(

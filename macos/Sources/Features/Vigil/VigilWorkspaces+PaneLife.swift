@@ -267,6 +267,9 @@ extension VigilWorkspaces {
             redial([pane])
             return .accepted
         case .died:
+            // The Park overlay owns the explicit wake. Passive mounts only
+            // dial when a daemon publishes its arrival.
+            if let phase = paneGlance(pane)?.parking?.phase, phase == .parked || phase == .waking { return .noted }
             // A person's ask is for this pane alone: it brings
             // back this one even when the service held it, never another.
             if asked { restoreAsked(pane, why: why) } else { restoreDied(why: why) }
@@ -482,7 +485,11 @@ extension VigilWorkspaces {
     /// holds these to its own budget (a pane it held stays held).
     func restoreDied(why: String) {
         let dead = (workspaces.values.flatMap(ownedPaneIds) + graveyard.values.flatMap(ownedPaneIds))
-            .filter { !births.contains($0) && Self.standing($0) == .died }.sorted()
+            .filter { pane in
+                guard !births.contains(pane), Self.standing(pane) == .died else { return false }
+                let phase = paneGlance(pane)?.parking?.phase
+                return phase != .parked && phase != .waking
+            }.sorted()
         guard !dead.isEmpty else { return }
         births.formUnion(dead)
         daemonLog.warn("daemons gone with their specs on disk; restoring", ["panes": dead, "why": why])

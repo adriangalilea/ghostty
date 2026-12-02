@@ -75,6 +75,7 @@ extension VigilWorkspaces {
         /// What its agent instance reports that needs the person's attention.
         var problems: [ConversationProblem] = []
         /// What became of its restart, as its Mac's broker says (its glance).
+        var parking: PaneParking.Status?
         var restart: Restart.Note?
         /// Where its switch to an account stands, the same way.
         var resume: Restart.Status?
@@ -504,6 +505,7 @@ final class SidebarBuilder: @unchecked Sendable {
                 ended: paneFacts.ended,
                 arrived: pane.dormant == true ? pane.from : nil,
                 problems: paneFacts.liveProblems + [input.continuations[pane.id]?.problem].compactMap { $0 },
+                parking: paneFacts.glance?.parking,
                 restart: paneFacts.problemGlance?.restart,
                 resume: paneFacts.problemGlance?.resume,
                 conflict: paneFacts.conflict)
@@ -630,6 +632,7 @@ final class SidebarBuilder: @unchecked Sendable {
                             background: meaning?.background,
                             ended: truth?.abnormalEnd,
                             problems: (truth?.liveProblems ?? []) + [session.offlineContinuations?[pane.id]?.problem].compactMap { $0 },
+                            parking: truth?.glance?.parking,
                             restart: truth?.problemGlance?.restart,
                             resume: truth?.problemGlance?.resume,
                             conflict: truth?.conflict)

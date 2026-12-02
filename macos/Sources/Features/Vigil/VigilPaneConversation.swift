@@ -30,6 +30,7 @@ final class VigilPaneFaces: ObservableObject {
     /// Every pane a view of this app shows that runs an agent, by row id
     /// (this Mac's daemon id, `<tether root>/<id>` for another Mac's).
     @Published private(set) var agents: [String: Agent] = [:]
+    @Published private(set) var parkDrafts: [String: [VigilParkDraft]] = [:]
     /// The panes the person turned to their conversation, by row id; every
     /// other agent pane shows its terminal. Kept in the app's defaults:
     /// the choice of a pane outlives a launch, and dies with the pane.
@@ -106,17 +107,33 @@ final class VigilPaneFaces: ObservableObject {
     /// facts for its own and from the other Macs' directories for theirs.
     func refresh() {
         var next: [String: Agent] = [:]
+        var drafts = parkDrafts
+        var viewed = Set<String>()
         let hosts = Dictionary(VigilRemote.shared.hosts.map { ($0.device, $0) }, uniquingKeysWith: { a, _ in a })
         for view in Ghostty.SurfaceView.vigilAttachSurfaces.allObjects {
-            guard let id = view.vigilAttachId, let row = Self.row(of: view), next[row] == nil else { continue }
+            guard let id = view.vigilAttachId, let row = Self.row(of: view), viewed.insert(row).inserted else { continue }
+            let facts: Directory.Facts?
+            let reachable: Bool
             if let device = view.vigilHost {
-                guard let facts = hosts[device]?.directory?.panes[id], let conversation = facts.meaning?.conversation else { continue }
-                next[row] = Agent(conversation: conversation, shown: facts.shown)
+                facts = hosts[device]?.directory?.panes[id]
+                reachable = hosts[device].map { !$0.withheld && $0.error == nil } ?? false
             } else {
-                let workspaces = VigilWorkspaces.shared
-                guard let conversation = workspaces.paneFacts(id).meaning?.conversation else { continue }
-                next[row] = Agent(conversation: conversation, shown: workspaces.paneDisplayState(id))
+                facts = VigilWorkspaces.shared.paneFacts(id)
+                reachable = true
             }
+            var held = drafts[row] ?? []
+            if let status = facts?.glance?.parking, [.requested, .parked, .waking].contains(status.phase), let ticket = status.ticket,
+               !held.contains(where: { $0.id == ticket }) { held.append(VigilParkDraft(status, row: row, ticket: ticket)) }
+            for draft in held { draft.observe(facts, reachable: reachable) }
+            held.removeAll { $0.standing == nil && $0.words.isEmpty && !$0.busy }
+            drafts[row] = held.isEmpty ? nil : held
+            if let conversation = facts?.meaning?.conversation {
+                next[row] = Agent(conversation: conversation, shown: facts?.shown)
+            }
+        }
+        drafts = drafts.filter { viewed.contains($0.key) || $0.value.contains { !$0.words.isEmpty || $0.busy } }
+        if !drafts.isEmpty || !parkDrafts.isEmpty {
+            if drafts.mapValues({ $0.map(\.id) }) != parkDrafts.mapValues({ $0.map(\.id) }) { parkDrafts = drafts }
         }
         if next != agents { agents = next }
     }

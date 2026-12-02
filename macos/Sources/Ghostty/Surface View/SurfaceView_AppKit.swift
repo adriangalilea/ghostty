@@ -287,6 +287,7 @@ extension Ghostty {
         /// view shows in place of a live terminal's silence, and what its
         /// button does. Nil while the stream is open or being made.
         @Published var vigilNote: VigilPaneNote?
+        weak var vigilParkField: NSTextView?
         /// The stream was open at least once: losing it is a loss, where a
         /// view that never had one is a pane being opened.
         private(set) var vigilWasOpen = false
@@ -455,6 +456,7 @@ extension Ghostty {
         /// gesture's claim made in between lands when it does.
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            if vigilAttachId != nil { VigilHarnessCoordinator.shared.scheduleReport() }
             if window != nil { vigilResumePendingClaim() }
         }
 
@@ -1517,6 +1519,7 @@ extension Ghostty {
         }
 
         override func keyDown(with event: NSEvent) {
+            if vigilParkKey(event) { return }
             // vigil: a terminal its conversation covers is not on screen.
             if vigilKeysHeld {
                 daemonLog.warn("key dropped: the conversation covers this terminal", ["pane": vigilAttachId ?? "?"])
@@ -1767,6 +1770,8 @@ extension Ghostty {
             if !focused {
                 return false
             }
+            if event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command,
+               event.charactersIgnoringModifiers == "v", vigilParkPaste() { return true }
 
             // Get information about if this is a binding.
             let bindingFlags = surfaceModel.flatMap { surface in
@@ -2129,6 +2134,7 @@ extension Ghostty {
         }
 
         @IBAction func paste(_ sender: Any?) {
+            if vigilParkPaste() { return }
             guard let surface = self.surface else { return }
             let action = "paste_from_clipboard"
             if !ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8))) {
@@ -2137,6 +2143,7 @@ extension Ghostty {
         }
 
         @IBAction func pasteAsPlainText(_ sender: Any?) {
+            if vigilParkPaste() { return }
             guard let surface = self.surface else { return }
             let action = "paste_from_clipboard"
             if !ghostty_surface_binding_action(surface, action, UInt(action.lengthOfBytes(using: .utf8))) {

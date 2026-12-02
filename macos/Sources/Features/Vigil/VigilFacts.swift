@@ -302,7 +302,10 @@ final class VigilFacts: @unchecked Sendable {
             ["agents", "shells", "others", "left"].map { "\(work[$0] as? Int ?? 0)" }.joined(separator: " ") + " " + (work["title"] as? String ?? "")
         }
         let receiver = object["receiver"] as? [String: String]
-        return [receiver?["status"] ?? "", receiver?["reason"] ?? ""]
+        let parked = (object["parking"] as? [String: Any]).map { parking in
+            ["phase", "ticket", "instance", "conversation", "said"].map { parking[$0] as? String ?? "" }
+        } ?? []
+        return parked + [receiver?["status"] ?? "", receiver?["reason"] ?? ""]
             + ["agent", "conversation", "name", "relayRetry"].map { object[$0] as? String ?? "" }
             + [object["refused"] == nil ? "" : "refused", object["outdated"] == nil ? "" : "outdated", background ?? ""]
     }

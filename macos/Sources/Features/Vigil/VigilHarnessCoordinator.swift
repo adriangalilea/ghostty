@@ -67,7 +67,25 @@ final class VigilHarnessCoordinator {
                 homes[home, default: Open.Screen(focused: nil, visible: [], expiresAt: expires)].visible.append(pane)
             }
         }
-        return homes.mapValues { Open.Screen(focused: $0.focused, visible: Array(Set($0.visible)).sorted(), expiresAt: $0.expiresAt) }
+        // A terminal in a visible dock, quick terminal or mirror also stays
+        // awake. The conversation face hides the Metal view inside its
+        // visible scroll host. Another application taking focus changes
+        // attention, but a pane still visible beside it is still displayed.
+        var displayed: [String: Set<String>] = [:]
+        for view in Ghostty.SurfaceView.vigilAttachSurfaces.allObjects {
+            guard let pane = view.vigilAttachId, let window = view.window, window.isVisible, !window.isMiniaturized,
+                  window.occlusionState.contains(.visible),
+                  window.tabGroup.map({ $0.selectedWindow === window }) ?? true,
+                  !view.isHiddenOrHasHiddenAncestor || view.vigilKeysHeld && view.superview?.isHiddenOrHasHiddenAncestor == false else { continue }
+            displayed[view.vigilHost ?? "", default: []].insert(pane)
+        }
+        for host in Set(homes.keys).union(displayed.keys) {
+            var screen = homes[host] ?? Open.Screen(focused: nil, visible: [], expiresAt: expires)
+            screen.visible = Array(Set(screen.visible)).sorted()
+            screen.displayed = displayed[host]?.sorted() ?? []
+            homes[host] = screen
+        }
+        return homes
     }
 
     /// What each other Mac was last told (cleared there with an empty view
@@ -91,8 +109,8 @@ final class VigilHarnessCoordinator {
     func report(renew: Bool = false) {
         var homes = screen()
         let mine = homes.removeValue(forKey: "") ?? Open.Screen(focused: nil, visible: [], expiresAt: 0)
-        if renew || reported?.focused != mine.focused || reported?.visible != mine.visible {
-            let context = Asks.Showing(focused: mine.focused, visible: mine.visible, expires: mine.expiresAt)
+        if renew || reported?.focused != mine.focused || reported?.visible != mine.visible || reported?.displayed != mine.displayed {
+            let context = Asks.Showing(focused: mine.focused, visible: mine.visible, displayed: mine.displayed, expires: mine.expiresAt)
             reported = context
             // The broker's socket is local and quick; never on the main thread.
             DispatchQueue.global(qos: .utility).async {
@@ -105,10 +123,10 @@ final class VigilHarnessCoordinator {
             }
         }
         for home in Set(homes.keys).union(reportedRemote.keys) {
-            let now = homes[home] ?? Open.Screen(focused: nil, visible: [], expiresAt: Date().timeIntervalSince1970 + 90)
+            let now = homes[home] ?? Open.Screen(focused: nil, visible: [], displayed: [], expiresAt: Date().timeIntervalSince1970 + 90)
             let before = reportedRemote[home]
-            guard renew || before?.focused != now.focused || before?.visible != now.visible else { continue }
-            reportedRemote[home] = now.visible.isEmpty && now.focused == nil ? nil : now
+            guard renew || before?.focused != now.focused || before?.visible != now.visible || before?.displayed != now.displayed else { continue }
+            reportedRemote[home] = now.visible.isEmpty && now.displayed?.isEmpty == true && now.focused == nil ? nil : now
             // Through this Mac's hub to that Mac's; a blocking call, off main.
             DispatchQueue.global(qos: .utility).async {
                 do { _ = try Local.Client(socket: VigilPaths.hub).call(device: home, .context(now)) } catch {

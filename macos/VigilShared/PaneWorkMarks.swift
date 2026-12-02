@@ -33,6 +33,39 @@ struct PaneMarkSizes {
     var gap: CGFloat { (text * 0.36).rounded() }
 }
 
+/// Park awaiting consent to quit is still a live agent. Only a confirmed
+/// stop and its wake have a sleeping mark. Both are still at idle.
+struct PaneParkingMark: View {
+    private let statuses: [PaneParking.Status]
+    private let sizes: PaneMarkSizes
+    init(_ status: PaneParking.Status?, sizes: PaneMarkSizes) {
+        self.init(statuses: status.map { [$0] } ?? [], sizes: sizes)
+    }
+    init(statuses: [PaneParking.Status], sizes: PaneMarkSizes) {
+        self.statuses = statuses
+        self.sizes = sizes
+    }
+    var body: some View {
+        if !statuses.isEmpty {
+            mark(.parked, name: "parked", symbol: "moon.zzz.fill", color: .indigo)
+            mark(.waking, name: "waking", symbol: "sunrise.fill", color: .orange)
+        }
+    }
+    @ViewBuilder private func mark(_ phase: PaneParking.Status.Phase, name: String, symbol: String, color: Color) -> some View {
+        let count = statuses.reduce(0) { $0 + ($1.phase == phase ? 1 : 0) }
+        if count > 0 {
+            let label = "\(count) \(name) agent\(count == 1 ? "" : "s")"
+            HStack(spacing: 1) {
+                if count > 1 { Text(String(count)).font(sizes.count) }
+                Image(systemName: symbol).font(sizes.symbol)
+            }
+            .foregroundStyle(color)
+            .accessibilityLabel(label)
+            .help(statuses.count == 1 ? statuses[0].said : label)
+        }
+    }
+}
+
 struct PaneProblemItem: Identifiable {
     struct Subject {
         let key: String
