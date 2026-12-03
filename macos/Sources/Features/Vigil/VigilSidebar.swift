@@ -214,8 +214,28 @@ final class VigilSidebarModel: ObservableObject {
         builtRows = VigilSidebarSnapshots.shared.$built.sink { [weak self] built in
             MainActor.assumeIsolated { self?.apply(built) }
         }
+        // SwiftUI builds a row's menu again whenever the row draws, which
+        // closes any submenu open in it: while a menu tracks, the bar holds
+        // what it draws, and takes the latest the moment the menu closes.
+        let center = NotificationCenter.default
+        menuWatches = [
+            center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.menusTracking += 1 }
+            },
+            center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.menusTracking = max(0, self.menusTracking - 1)
+                    if self.menusTracking == 0 { self.refresh(immediate: true, reason: "menu closed") }
+                }
+            },
+        ]
         refresh()
     }
+
+    /// Menus tracking now (a submenu tracks inside its menu: both count).
+    private var menusTracking = 0
+    private var menuWatches: [NSObjectProtocol] = []
 
     private var builtRows: AnyCancellable?
     /// The built rows this bar shows (`SidebarBuilt.revision`); 0 when its
@@ -315,6 +335,7 @@ final class VigilSidebarModel: ObservableObject {
     /// throttle for human-rate triggers (a key-window or focus change):
     /// the tree must repaint with the click, never a tick later.
     func refresh(immediate: Bool = false, reason: String = "action") {
+        guard menusTracking == 0 else { return }
         // Storm tripwire on RATE, not lifetime count: the cumulative
         // version screamed !! every ~17 min of NORMAL use, training the
         // marker to be ignored. The real storm was hundreds of calls/s.
@@ -380,7 +401,7 @@ final class VigilSidebarModel: ObservableObject {
     /// Built rows land (`VigilSidebarSnapshots`): this bar shows them,
     /// unless a drag owns the order.
     private func apply(_ built: SidebarBuilt) {
-        guard draggingItem == nil else { return }
+        guard draggingItem == nil, menusTracking == 0 else { return }
         if let held = previewUntil {
             guard built.capture > held else { return }
             previewUntil = nil
@@ -413,6 +434,7 @@ final class VigilSidebarModel: ObservableObject {
     /// The tray's per-second countdown, and nothing else: re-derive the
     /// burial rows without paying a tree snapshot.
     func refreshBurials() {
+        guard menusTracking == 0 else { return }
         let fresh = VigilWorkspaces.shared.sidebarBurials()
         if fresh != burials { burials = fresh }
     }
