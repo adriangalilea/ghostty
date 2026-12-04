@@ -46,6 +46,7 @@ final class VigilPhoneMessages: ObservableObject {
                 page: { _, _, _ in throw Failed(description: Self.notCarried) },
                 post: { _ in throw Failed(description: Self.notCarried) },
                 act: { _ in throw Failed(description: Self.notCarried) },
+                withdrawWait: { _ in throw Failed(description: Self.notCarried) },
                 answer: { _ in throw Failed(description: Self.notCarried) },
                 open: { pane in Self.open(root: root, pane: pane) },
                 mention: { _, _ in throw Failed(description: Self.notCarried) }))

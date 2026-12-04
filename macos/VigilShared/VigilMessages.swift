@@ -33,6 +33,9 @@ struct VigilChatHost {
     var post: @Sendable (_ say: Messages.Say) async throws -> Messages.Standing
     /// The person's act on what is there.
     var act: @Sendable (_ what: Messages.Act.What) async throws -> Messages.Acted
+    /// The person takes back a post waiting on a name (`name.withdraw`):
+    /// nobody is ever given it.
+    var withdrawWait: @Sendable (_ post: PostID) async throws -> Void
     /// The person's answer to a question the host asks about a pane, which
     /// its own surface holds (`Asks.Standing`): what came of it, in its words.
     var answer: @Sendable (_ press: Asks.Press) async throws -> String
@@ -98,6 +101,11 @@ final class VigilChats: ObservableObject {
     @Published private(set) var asks: [Asks.Standing] = []
     /// What the host told the person while Authz was away, on its own surface.
     @Published private(set) var notices: [Asks.Kept] = []
+    /// Posts written to a name nobody wears, waiting on this host for
+    /// whoever wears it next, oldest first, and their writers as the host
+    /// names them.
+    @Published private(set) var nameWaits: [Messages.NameWait] = []
+    @Published private(set) var waitWriters: [Messages.Named] = []
     /// The page of each chat a view shows now.
     @Published private(set) var pages: [ChatID: Messages.Page] = [:]
     /// Why a shown chat's page could not be read.
@@ -167,7 +175,16 @@ final class VigilChats: ObservableObject {
             // may predate it.
             if unplaced { stale.formUnion(loading) }
             heard?(events)
+        case .waits(let waits, let writers):
+            if waits != nameWaits { nameWaits = waits }
+            if writers != waitWriters { waitWriters = writers }
         }
+    }
+
+    /// The posts waiting on a name that `pane`'s agent wrote.
+    func nameWaits(byPane pane: String) -> [Messages.NameWait] {
+        let writers = Set(waitWriters.filter { $0.pane == pane }.map(\.member))
+        return nameWaits.filter { writers.contains($0.by) }
     }
 
     func asked(_ asks: [Asks.Standing]) {
@@ -450,6 +467,7 @@ struct VigilChatList: View {
             if let dismiss = chats.host.dismiss {
                 ForEach(chats.notices, id: \.key) { kept in VigilKeptNotice(kept: kept, chats: chats, dismiss: dismiss) }
             }
+            VigilNameWaits(waits: chats.nameWaits, chats: chats)
             InkConversations(
                 chats.rows.map { Self.summary($0, people: people) },
                 selection: $selection, people: people.all, me: VigilChatPeople.you, picture: { people.picture($0) },
@@ -471,6 +489,57 @@ struct VigilChatList: View {
             from: summary.last?.by.raw, line: summary.last.map { InkChat.line(of: $0.words) } ?? standing,
             at: Date(timeIntervalSince1970: summary.activity), unread: summary.unread,
             waits: summary.awaitingYou > 0 || chat.asksYou)
+    }
+}
+
+/// Posts written to a name nobody wears, kept by the host until it is
+/// given to an agent: each says the name it waits for, who wrote it and
+/// since when, and the person may take it back (Withdraw: nobody is ever
+/// given it). The host's list is redrawn when it changes; nothing here
+/// keeps time.
+struct VigilNameWaits: View {
+    let waits: [Messages.NameWait]
+    @ObservedObject var chats: VigilChats
+    @State private var withdrawing: Set<PostID> = []
+    @State private var failed: [PostID: String] = [:]
+
+    var body: some View {
+        if !waits.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(waits) { wait in row(wait) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, .inkGap)
+            .padding(.top, .inkGap)
+        }
+    }
+
+    private func row(_ wait: Messages.NameWait) -> some View {
+        let writer = wait.by == .you ? "You" : chats.waitWriters.first { $0.member == wait.by }?.name ?? wait.by.raw
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Label("Waits for @\(wait.name)", systemImage: "hourglass").font(.headline)
+                Spacer()
+                Button("Withdraw") { withdraw(wait) }
+                    .buttonStyle(.ink)
+                    .disabled(withdrawing.contains(wait.id))
+                    .inkTip("take it back: nobody will be given it")
+            }
+            Text(InkChat.line(of: wait.say.words)).lineLimit(2)
+            Text("\(writer) wrote it at \(Messages.clock(wait.at, zone: .current)). Nobody wears @\(wait.name) yet: whoever is given the name next gets it, told when it was written.")
+                .inkText(.detail)
+            if let why = failed[wait.id] { Text("Not withdrawn: \(why)").inkText(.detail) }
+        }
+    }
+
+    private func withdraw(_ wait: Messages.NameWait) {
+        let take = chats.host.withdrawWait, id = wait.id
+        withdrawing.insert(id)
+        failed[id] = nil
+        Task {
+            do { try await take(id) } catch { failed[id] = "\(error)" }
+            withdrawing.remove(id)
+        }
     }
 }
 
@@ -532,6 +601,8 @@ struct VigilPaneChat: View {
             detail: bound.map { "Chat \($0.raw.prefix(8))" + (with.count > 1 ? " · one of \(with.count) with this agent" : "") }
         ) {
             if let head { head }
+            // What this pane's agent wrote to a name nobody wears yet.
+            VigilNameWaits(waits: chats.nameWaits(byPane: pane), chats: chats)
             if let bound {
                 VigilChatView(chat: bound, chats: chats, pane: pane, onWaiting: waiting.contains(bound.raw)).id(bound)
             } else {

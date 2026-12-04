@@ -48,6 +48,7 @@ final class VigilMessageStore: ObservableObject {
             page: { chat, before, limit in try await Self.page(chat, before: before, limit: limit) },
             post: { say in try await Self.post(say) },
             act: { what in try await Self.act(what) },
+            withdrawWait: { post in try await Self.withdrawWait(post) },
             answer: { press in try await Self.answer(press) },
             open: { pane in VigilMessageStore.shared.open(pane: pane, in: VigilMessageStore.viewport) },
             // The app's own seen rule: a hand on this Mac after it arrived.
@@ -244,6 +245,13 @@ final class VigilMessageStore: ObservableObject {
         let acted = try await call("chat.act", try .from(Messages.Act(what)), as: Messages.Acted.self)
         if case .read = what {} else { messagesLog.info("acted", ["said": acted.said]) }
         return acted
+    }
+
+    /// The person takes back a post waiting on a name; the broker says the
+    /// list again without it.
+    private nonisolated static func withdrawWait(_ post: PostID) async throws {
+        _ = try await call("name.withdraw", .object(["post": .string(post.raw)]), as: JSONValue.self)
+        messagesLog.info("withdrawn from a name", ["post": String(post.raw.prefix(8))])
     }
 
     /// The person's answer to a question this Mac's broker holds on the
