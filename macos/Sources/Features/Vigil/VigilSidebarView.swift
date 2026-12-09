@@ -1251,7 +1251,10 @@ struct VigilSidebarView: View {
                     Divider()
                     pinItem(home, anchor: there, part: .pane, pinned: pane.pinned)
                 }
-                if pane.parking != nil || pane.resumeMenu != nil { Divider(); parkMenu(pane, home: home) }
+                if pane.parking != nil || pane.resumeMenu != nil || pane.parkPolicy?.parkUnavailable != nil {
+                    Divider()
+                    parkMenu(pane, home: home)
+                }
                 // The ids we communicate by, each where it exists.
                 if !pane.identifiers.isEmpty {
                     Divider()

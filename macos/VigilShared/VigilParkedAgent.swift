@@ -98,13 +98,15 @@ struct PaneParkMenu: View {
     var group: ((PaneParking.Group.Action) -> Void)? = nil
     let choose: (PaneParking.Action) -> Void
 
+    private var hasPane: Bool { standing != nil || live || policy?.parkUnavailable != nil }
+
     var body: some View {
-        if standing != nil || live || group != nil {
+        if hasPane || group != nil {
             Section {
                 Menu {
-                    if standing != nil || live { actions }
+                    if hasPane { actions }
                     if let group {
-                        if standing != nil || live { Divider() }
+                        if hasPane { Divider() }
                         Button("Park all…") { group(.park) }
                         Button("Wake all…") { group(.wake) }
                     }
@@ -114,7 +116,9 @@ struct PaneParkMenu: View {
     }
 
     @ViewBuilder private var actions: some View {
-        if let status = standing, status.holdsTerminalInput {
+        if let reason = policy?.parkUnavailable {
+            Text(reason)
+        } else if let status = standing, status.holdsTerminalInput {
             if let control = status.primaryControl { Button(control.title) { choose(control.action) } }
             Button("Take control of the terminal…") { choose(.reclaim) }
         } else {
