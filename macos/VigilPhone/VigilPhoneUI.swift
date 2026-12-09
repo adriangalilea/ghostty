@@ -885,6 +885,7 @@ struct GlanceRow<Marks: View>: View {
     /// spoke. With none of them, the state's words: never a blank row.
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let goal = glance.goal { PaneGoalRow(goal: goal) }
             if let prompt = glance.prompt {
                 Text(prompt)
                     .font(.footnote)

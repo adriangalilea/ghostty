@@ -720,6 +720,7 @@ struct VigilSidebarView: View {
                     if let tab = row.soleTab {
                         ForEach(tab.panes) { pane in
                             paneRow(pane, session: row.id, tab: tab, level: 1)
+                            if let goal = pane.goal { PaneGoalRow(goal: goal).padding(rowInsets(level: 1)) }
                             subagentRows(pane, level: 1)
                             asideRow(pane, session: row.id, tab: tab, level: 1)
                         }
@@ -730,6 +731,7 @@ struct VigilSidebarView: View {
                                 foldable(tab.id, level: 1, fold: { model.collapsedTabs.insert(tab.id) }) {
                                     ForEach(tab.panes) { pane in
                                         paneRow(pane, session: row.id, tab: tab, level: 2)
+                                        if let goal = pane.goal { PaneGoalRow(goal: goal).padding(rowInsets(level: 2)) }
                                         subagentRows(pane, level: 2)
                                         asideRow(pane, session: row.id, tab: tab, level: 2)
                                     }
