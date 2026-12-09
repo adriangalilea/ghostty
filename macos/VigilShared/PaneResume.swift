@@ -103,6 +103,7 @@ struct PaneResumeReceipt {
     /// The accounts to choose from, while the panel shows them, and what a
     /// choice does.
     var picking: PaneResumeFacts?
+    var recheck: (() -> Void)?
     var choose: ((AgentAccounts.Account) -> Void)?
     /// Resume now of the switch this sent, named by its ticket.
     var offerImmediate: ((UUID) -> Void)?
@@ -218,8 +219,10 @@ struct PaneResumeItems: View {
     /// and asks for them brought up to date: a press there is the resume.
     private func pick() {
         resumeLog.info("accounts shown", ["row": row, "model": menu.model ?? ""])
-        VigilAccountFacts.shared.want(facts.accounts, current: true, ask: accounts)
+        let recheck = { VigilAccountFacts.shared.want(facts.accounts, current: true, ask: accounts) }
+        recheck()
         receipt = PaneResumeReceipt(row: row, title: "Resume as", picking: facts,
+                                    recheck: recheck,
                                     choose: { send(.resume(selection($0.name, login: $0.account))) })
     }
 
@@ -293,8 +296,8 @@ extension View {
             if !shown, receipt.wrappedValue?.row == row { receipt.wrappedValue = nil }
         }), attachment: rows ? .flush : .arrow()) {
             if let result = receipt.wrappedValue {
-                if let facts = result.picking, let choose = result.choose {
-                    AccountPicker(facts: facts, choose: choose)
+                if let facts = result.picking, let recheck = result.recheck, let choose = result.choose {
+                    AccountPicker(facts: facts, recheck: recheck, choose: choose)
                 } else if let confirm = result.confirm {
                     // A question: its card, Cancel the way out.
                     Attention.PromptCard(

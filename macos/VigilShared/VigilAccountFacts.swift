@@ -39,12 +39,11 @@ final class VigilAccountFacts: ObservableObject {
     @Published private(set) var readings: [Key: Reading] = [:]
     /// Why the facts drawn could not be brought up to date at the last ask.
     @Published private(set) var troubles: [Key: String] = [:]
-    /// The asks on their way, and whether each is for the current document.
-    private var asking: [Key: Bool] = [:]
-    /// A current document wanted while a kept one was on its way.
-    private var wanted: [Key: Ask] = [:]
+    private enum Request { case kept, keptThenCurrent, current }
+    @Published private var asking: [Key: Request] = [:]
 
     func reading(_ key: Key) -> Reading? { readings[key] }
+    func checking(_ key: Key) -> Bool { asking[key] == .current || asking[key] == .keptThenCurrent }
 
     /// Ask the pane's Mac for its accounts. Not `current` (a row under the
     /// hand): only when none are held. `current` (the panel opened): always,
@@ -52,10 +51,10 @@ final class VigilAccountFacts: ObservableObject {
     func want(_ key: Key, current: Bool, ask: @escaping Ask) {
         if !current, readings[key]?.facts != nil { return }
         if let underway = asking[key] {
-            if current, !underway { wanted[key] = ask }
+            if current, underway == .kept { asking[key] = .keptThenCurrent }
             return
         }
-        asking[key] = current
+        asking[key] = current ? .current : .kept
         let started = Date()
         Task { @MainActor in
             var reading: Reading
@@ -64,7 +63,7 @@ final class VigilAccountFacts: ObservableObject {
             } catch {
                 reading = .failed(VigilAccountFacts.words(error))
             }
-            asking[key] = nil
+            let checkNext = asking.removeValue(forKey: key) == .keptThenCurrent
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             switch reading {
             case .facts(let facts):
@@ -86,7 +85,7 @@ final class VigilAccountFacts: ObservableObject {
                 readings[key] = reading
                 if current { troubles[key] = nil }
             }
-            if let next = wanted.removeValue(forKey: key) { want(key, current: true, ask: next) }
+            if checkNext { want(key, current: true, ask: ask) }
             // The document could not be brought up to date and none is
             // held: it is read as kept, so the panel is not empty for it.
             else if current, readings[key]?.facts == nil { want(key, current: false, ask: ask) }

@@ -18,9 +18,13 @@ struct AccountRow: View {
     /// The router's command, for the pick's word ("c’s pick").
     let router: String
     let now: Date
+    let cached: Bool
     @InkMetrics private var metrics
 
-    private var loggedOut: Bool { account.login.state == .loggedOut }
+    private var stale: Bool {
+        guard let checked = account.login.checkedAt else { return true }
+        return cached || now.timeIntervalSince(checked) >= 60
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: .inkGap) {
@@ -29,7 +33,8 @@ struct AccountRow: View {
                 if let plan = account.plan { Text(plan).inkText(.detail) }
                 Spacer(minLength: .inkGap)
                 if account.login.state != .ready {
-                    InkStatus(account.login.state.said, tone: loggedOut ? .bad : .warn)
+                    let tone: InkTone = account.login.state == .loggedOut ? .bad : .warn
+                    InkStatus(account.login.state.said, tone: stale ? .neutral : tone)
                 } else if spent {
                     InkStatus("spent", tone: .bad)
                 } else if current {
@@ -40,6 +45,11 @@ struct AccountRow: View {
             }
             // Whose login it is, so the name is never taken for the account.
             if let email = account.email { Text(email).inkText(.caption) }
+            if let checked = account.login.checkedAt {
+                Text("Login checked \(Self.age(checked, now: now))\(stale ? " · cached" : "")").inkText(.caption)
+            } else {
+                Text("Login check time unknown").inkText(.caption)
+            }
             if let detail = account.login.detail { Text(detail).inkText(.caption) }
             if account.login.state != .ready, let fix = account.login.fix {
                 Text(fix).inkText(.caption).textSelection(.enabled)
@@ -57,14 +67,22 @@ struct AccountRow: View {
                                 .gridCellAnchor(.leading)
                             Text(used.map { "\(Int($0.rounded()))%" } ?? "–").inkText(.caption).monospacedDigit()
                                 .gridColumnAlignment(.trailing)
-                            Text(Self.note(limit, used: used, now: now)).inkText(.caption).monospacedDigit()
+                            VStack(alignment: .leading, spacing: 0) {
+                                if let measured = limit.measuredAt ?? account.usage.readAt {
+                                    Text("Read \(Self.age(measured, now: now))").inkText(.caption)
+                                } else {
+                                    Text("Measurement time unknown").inkText(.caption)
+                                }
+                                let note = Self.note(limit, used: used, now: now)
+                                if !note.isEmpty { Text(note).inkText(.caption) }
+                            }
+                            .monospacedDigit()
                         }
                     }
                 }
             }
             ForEach(Self.words(account, now: now), id: \.self) { Text($0).inkText(.caption) }
         }
-        .opacity(loggedOut || spent ? .inkDimmed : 1)
         .accessibilityElement(children: .combine)
     }
 
@@ -98,8 +116,8 @@ struct AccountRow: View {
         // A read that failed beside numbers a minute or two old is normal
         // (the usage endpoint refuses some asks): it is said, not alarmed.
         if let error = account.usage.error {
-            let since = account.usage.readAt.map { ", numbers from " + $0.formatted(date: .omitted, time: .shortened) } ?? ", never read"
-            lines.append("last read: \(error)\(since)")
+            let tried = account.usage.triedAt.map { " " + age($0, now: now) } ?? ""
+            lines.append("Usage check\(tried): \(error)")
         }
         for word in account.served ?? [] where word.refuses(at: now) {
             let until = word.until.map { " for " + span(from: now, to: $0) } ?? ""
@@ -115,6 +133,10 @@ struct AccountRow: View {
         return lines
     }
 
+    static func age(_ date: Date, now: Date) -> String {
+        now.timeIntervalSince(date) < 60 ? "just now" : span(from: date, to: now) + " ago"
+    }
+
     /// A span in its two largest units: "5d 4h", "4h 32m", "12m".
     static func span(from now: Date, to then: Date) -> String {
         let minutes = max(0, Int(then.timeIntervalSince(now) / 60))
@@ -127,21 +149,32 @@ struct AccountRow: View {
 
 /// The accounts a pane's conversation can come back on, each a row to
 /// press: the choice acts at once when no turn runs, and is kept for the
-/// turn's end when one does (`Restart.Intent.resume`). Only an account
-/// known to be logged out cannot be pressed: the agent would only ask to
-/// log in there.
+/// turn's end when one does (`Restart.Intent.resume`). A login observation
+/// describes the profile at the time it was checked. Every row is a choice.
 struct AccountPicker: View {
     let facts: PaneResumeFacts
+    let recheck: () -> Void
     let choose: (AgentAccounts.Account) -> Void
     @ObservedObject private var store = VigilAccountFacts.shared
     @State private var hovered: String?
 
     var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { clock in
+            rows(now: clock.date)
+        }
+    }
+
+    private func rows(now: Date) -> some View {
         let reading = store.reading(facts.accounts)
-        let now = Date()
-        VStack(alignment: .leading, spacing: .inkTight) {
-            Text(facts.header(reading, now: now)).inkText(.caption)
-                .padding(.horizontal, .inkBlock).padding(.top, .inkGap)
+        let checking = store.checking(facts.accounts)
+        return VStack(alignment: .leading, spacing: .inkTight) {
+            HStack {
+                Text(facts.header(reading, now: now)).inkText(.caption)
+                Spacer()
+                Button(checking ? "Checking…" : "Recheck", action: recheck)
+                    .disabled(checking)
+            }
+            .padding(.horizontal, .inkBlock).padding(.top, .inkGap)
             if let trouble = store.troubles[facts.accounts] {
                 Text("Not brought up to date: \(trouble)").inkText(.caption).foregroundStyle(InkTone.warn.color)
                     .padding(.horizontal, .inkBlock)
@@ -150,14 +183,13 @@ struct AccountPicker: View {
                 let name = line.account.name
                 Button { choose(line.account) } label: {
                     AccountRow(account: line.account, current: name == facts.account, pick: line.pick, spent: line.spent,
-                               router: facts.router, now: now)
+                               router: facts.router, now: now, cached: checking || store.troubles[facts.accounts] != nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, .inkBlock).padding(.vertical, .inkGap)
                         .background(hovered == name ? Color.inkRowHover : .clear)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(line.account.login.state == .loggedOut)
                 #if os(macOS)
                 .onHover { hovered = $0 ? name : (hovered == name ? nil : hovered) }
                 #endif
