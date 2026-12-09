@@ -56,6 +56,7 @@ extension VigilWorkspaces {
         var conversation: String? { conversationRef?.id }
         var conversationName: String?
         var goal: CodexGoal?
+        var providerUsage: ProviderUsage?
         var resumeMenu: PaneGlance.ResumeMenu?
         var account: String?
         /// Its agent's account cannot run a turn (its glance).
@@ -500,6 +501,7 @@ final class SidebarBuilder: @unchecked Sendable {
                 conversationRef: meaning?.reference,
                 conversationName: meaning?.title,
                 goal: meaning?.goal,
+                providerUsage: meaning?.providerUsage,
                 resumeMenu: meaning?.resumeMenu,
                 account: meaning?.account,
                 accountBlock: meaning?.accountBlock,
@@ -629,6 +631,7 @@ final class SidebarBuilder: @unchecked Sendable {
                             conversationRef: meaning?.reference,
                             conversationName: meaning?.title,
                             goal: meaning?.goal,
+                            providerUsage: meaning?.providerUsage,
                             resumeMenu: meaning?.resumeMenu,
                             account: meaning?.account,
                             accountBlock: meaning?.accountBlock,

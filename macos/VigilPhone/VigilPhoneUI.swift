@@ -388,6 +388,11 @@ struct TreeNodeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             row
+            if let usage = node.glance?.providerUsage {
+                PaneUsageRow(usage: usage)
+                    .padding(.leading, Self.tree.leading(depth) + Self.tree.face + Self.gap)
+                    .padding(.trailing, Self.tree.edge)
+            }
             // An agent pane with a glance is drawn by its meaning (`row`):
             // no live terminal, so no surface, no stream, no renderer.
             if let ref = node.pane, node.glance == nil, node.rows > 0, node.cols > 0 {
