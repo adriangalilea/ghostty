@@ -2,6 +2,7 @@ import Combine
 import Ink
 import SwiftUI
 import UIKit
+import TetherKit
 import VigilLink
 import VigilWire
 
@@ -20,6 +21,8 @@ final class VigilPhoneMessages: ObservableObject {
     /// Each paired host's chats, by its tether root.
     @Published private(set) var hosts: [String: VigilChats] = [:]
     @Published private(set) var asking: [String] = []
+    private var pairings: [String: String] = [:]
+    private var suspended = false
     private var followers: [String: Task<Void, Never>] = [:]
     /// What the tree's rows and the tab's badge draw, apart from the chats:
     /// only a changed count repaints them.
@@ -41,43 +44,66 @@ final class VigilPhoneMessages: ObservableObject {
 
     private init() {}
 
-    /// The paired hosts now: each one's chats held, a host gone taken out.
-    func macs(_ roots: Set<String>) {
-        var next = hosts.filter { roots.contains($0.key) }
-        for root in hosts.keys where !roots.contains(root) {
+    /// One store per enrollment. Re-pairing the same root retires its cards
+    /// and every press closure made under its previous enrollment.
+    func macs(_ current: [String: String], node: TetherNode) {
+        var next = hosts
+        for (root, previous) in pairings where current[root] != previous {
             followers.removeValue(forKey: root)?.cancel()
-            hosts[root]?.asked([])
+            next.removeValue(forKey: root)?.asked([])
         }
-        for root in roots where next[root] == nil {
-            let phone = VigilPhone.shared
-            guard let pairing = phone.hosts.first(where: { $0.id == root })?.pairing,
-                  let node = try? phone.linked() else { continue }
+        pairings = current
+        for (root, pairing) in current where next[root] == nil {
             let chats = VigilChats(host: VigilChatHost(
                 page: { _, _, _ in throw Failed(description: Self.notCarried) },
                 post: { _ in throw Failed(description: Self.notCarried) },
                 act: { _ in throw Failed(description: Self.notCarried) },
                 withdrawWait: { _ in throw Failed(description: Self.notCarried) },
                 answer: { press in
-                    let stillPaired = await MainActor.run { phone.hosts.first { $0.id == root }?.pairing == pairing }
-                    guard stillPaired else { throw Failed(description: "This Mac's pairing has changed.") }
-                    return try await VigilLink.answer(node, device: root, press)
+                    let live = try await VigilPhone.shared.linked()
+                    guard try VigilLink.macs(live).first(where: { $0.root == root })?.pairing == pairing else {
+                        throw Failed(description: "This Mac's pairing has changed.")
+                    }
+                    return try await VigilLink.answer(live, device: root, press)
                 },
                 open: { pane in Self.open(root: root, pane: pane) },
                 mention: { _, _ in throw Failed(description: Self.notCarried) }))
             chats.unreachable(Self.notCarried)
             chats.changed = { [weak self] in self?.remark() }
             next[root] = chats
-            followers[root] = Task {
-                for await asks in VigilLink.asks(node, device: root, pane: nil) {
-                    guard !Task.isCancelled else { return }
-                    chats.asked(asks)
-                }
-                if !Task.isCancelled { chats.asked([]) }
-            }
         }
-        if Set(next.keys) != Set(hosts.keys) {
+        if next.count != hosts.count || next.contains(where: { hosts[$0.key] !== $0.value }) {
             hosts = next
             remark()
+        }
+        reconnect(node)
+    }
+
+    func background() {
+        suspended = true
+        for task in followers.values { task.cancel() }
+        followers.removeAll()
+        for chats in hosts.values { chats.asked([]) }
+    }
+
+    func foreground() { suspended = false }
+
+    /// Tether retries a connection loss itself. A subscription that ended
+    /// completely is reopened on the next contact or peer-list read.
+    var needsContact: Bool { !suspended && followers.count < hosts.count }
+
+    private func reconnect(_ node: TetherNode) {
+        guard !suspended else { return }
+        for (root, chats) in hosts where followers[root] == nil {
+            followers[root] = Task { [weak self] in
+                for await asks in VigilLink.asks(node, device: root, pane: nil) {
+                    guard !Task.isCancelled, self?.hosts[root] === chats else { return }
+                    chats.asked(asks)
+                }
+                guard !Task.isCancelled, self?.hosts[root] === chats else { return }
+                chats.asked([])
+                self?.followers[root] = nil
+            }
         }
     }
 

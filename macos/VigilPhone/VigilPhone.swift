@@ -314,7 +314,10 @@ final class VigilPhone: ObservableObject {
                 // night the phone left home Wi-Fi and reached nothing for
                 // hours, none of this was on the phone.
                 // In the in-app list only: tether's own record has each.
-                case .network, .relay, .localNetwork, .connected, .disconnected, .path, .met:
+                case .connected, .met:
+                    if VigilPhoneMessages.shared.needsContact { self?.readPeers() }
+                    self?.receipts.show("tether", .info, "event", ["event": "\(event)"])
+                case .network, .relay, .localNetwork, .disconnected, .path:
                     self?.receipts.show("tether", .info, "event", ["event": "\(event)"])
                 default: break
                 }
@@ -348,7 +351,6 @@ final class VigilPhone: ObservableObject {
                 task.cancel()
                 watches[id] = nil
             }
-            VigilPhoneMessages.shared.macs(continuing)
             VigilPhoneWatches.shared.macs(continuing)
             for (id, task) in movesWatches where !continuing.contains(id) {
                 task.cancel()
@@ -361,7 +363,7 @@ final class VigilPhone: ObservableObject {
             watch(host)
         }
         // Each Mac's mailbox, followed as its directory is.
-        VigilPhoneMessages.shared.macs(Set(hosts.map(\.id)))
+        VigilPhoneMessages.shared.macs(pairings, node: node)
         // And each Mac's watches.
         VigilPhoneWatches.shared.macs(Set(hosts.map(\.id)))
         // Each Mac learns where this phone's agents activity is reached.
@@ -1615,6 +1617,11 @@ final class VigilPhone: ObservableObject {
     /// stream ends or a directory arrives during a wake; active again, the
     /// rows in view get their slots and dial.
     func scene(active: Bool, background: Bool) {
+        if background { VigilPhoneMessages.shared.background() }
+        if active {
+            VigilPhoneMessages.shared.foreground()
+            readPeers()
+        }
         if background, !previewed.isEmpty {
             previewed = []
             receipts.info("tree", "previews", ["panes": [String](), "why": "the app left the screen"])
