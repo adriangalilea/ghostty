@@ -2,6 +2,7 @@ import Combine
 import Ink
 import SwiftUI
 import UIKit
+import VigilLink
 import VigilWire
 
 /// Each paired host's chats as the phone draws them: one store per host
@@ -18,6 +19,8 @@ final class VigilPhoneMessages: ObservableObject {
 
     /// Each paired host's chats, by its tether root.
     @Published private(set) var hosts: [String: VigilChats] = [:]
+    @Published private(set) var asking: [String] = []
+    private var followers: [String: Task<Void, Never>] = [:]
     /// What the tree's rows and the tab's badge draw, apart from the chats:
     /// only a changed count repaints them.
     let marks = Marks()
@@ -41,18 +44,36 @@ final class VigilPhoneMessages: ObservableObject {
     /// The paired hosts now: each one's chats held, a host gone taken out.
     func macs(_ roots: Set<String>) {
         var next = hosts.filter { roots.contains($0.key) }
+        for root in hosts.keys where !roots.contains(root) {
+            followers.removeValue(forKey: root)?.cancel()
+            hosts[root]?.asked([])
+        }
         for root in roots where next[root] == nil {
+            let phone = VigilPhone.shared
+            guard let pairing = phone.hosts.first(where: { $0.id == root })?.pairing,
+                  let node = try? phone.linked() else { continue }
             let chats = VigilChats(host: VigilChatHost(
                 page: { _, _, _ in throw Failed(description: Self.notCarried) },
                 post: { _ in throw Failed(description: Self.notCarried) },
                 act: { _ in throw Failed(description: Self.notCarried) },
                 withdrawWait: { _ in throw Failed(description: Self.notCarried) },
-                answer: { _ in throw Failed(description: Self.notCarried) },
+                answer: { press in
+                    let stillPaired = await MainActor.run { phone.hosts.first { $0.id == root }?.pairing == pairing }
+                    guard stillPaired else { throw Failed(description: "This Mac's pairing has changed.") }
+                    return try await VigilLink.answer(node, device: root, press)
+                },
                 open: { pane in Self.open(root: root, pane: pane) },
                 mention: { _, _ in throw Failed(description: Self.notCarried) }))
             chats.unreachable(Self.notCarried)
             chats.changed = { [weak self] in self?.remark() }
             next[root] = chats
+            followers[root] = Task {
+                for await asks in VigilLink.asks(node, device: root, pane: nil) {
+                    guard !Task.isCancelled else { return }
+                    chats.asked(asks)
+                }
+                if !Task.isCancelled { chats.asked([]) }
+            }
         }
         if Set(next.keys) != Set(hosts.keys) {
             hosts = next
@@ -63,6 +84,8 @@ final class VigilPhoneMessages: ObservableObject {
     func chats(_ root: String) -> VigilChats? { hosts[root] }
 
     private func remark() {
+        let asking = hosts.keys.filter { hosts[$0]?.asks.isEmpty == false }.sorted()
+        if asking != self.asking { self.asking = asking }
         let unreadByPane = hosts.mapValues(\.marks.unread), waitingByPane = hosts.mapValues(\.marks.waiting)
         let unread = hosts.values.reduce(0) { $0 + $1.unread }
         if unreadByPane != marks.unreadByPane { marks.unreadByPane = unreadByPane }
@@ -87,6 +110,30 @@ final class VigilPhoneMessages: ObservableObject {
             phone.openPane(pane)
         }
         phone.receipts.info(scope, "went to a pane", ["pane": pane])
+    }
+}
+
+/// Visible above either phone tab while an admitted Mac has a question.
+struct PhoneFallbackCards: View {
+    @ObservedObject private var store = VigilPhoneMessages.shared
+    @ObservedObject private var phone = VigilPhone.shared
+
+    var body: some View {
+        if !store.asking.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading) {
+                    ForEach(store.asking, id: \.self) { root in
+                        if let chats = store.hosts[root], let host = phone.hosts.first(where: { $0.id == root }) {
+                            VigilFallbackCards(chats: chats, mac: host.name) { request in
+                                phone.receipts.info("asks", "fallback card appeared", ["request": request, "mac": host.name])
+                            }
+                        }
+                    }
+                }.padding(.horizontal)
+            }
+            .frame(maxHeight: 300)
+            .background(.regularMaterial)
+        }
     }
 }
 

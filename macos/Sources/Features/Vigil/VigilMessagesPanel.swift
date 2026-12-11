@@ -79,6 +79,7 @@ final class VigilMessageStore: ObservableObject {
         following = nil
         brokerWatch?.cancel()
         brokerWatch = nil
+        chats.asked([])
         chats.unreachable("This Mac's vigil-agent is not answering.")
     }
 
@@ -105,16 +106,23 @@ final class VigilMessageStore: ObservableObject {
                     delivered = true
                     self.chats.take(said)
                 case .asks:
-                    self.chats.asked(step.asks ?? [])
+                    let now = step.asks ?? []
+                    let existing = Set(self.chats.asks.map(\.id))
+                    self.chats.asked(now)
+                    if now.contains(where: { !existing.contains($0.id) }) {
+                        VigilMessagesPanel.window(chat: nil, takeFocus: false)
+                    }
                 case .notices:
                     self.chats.kept(step.notices ?? [])
                 case .waiting:
+                    self.chats.asked([])
                     self.chats.unreachable(step.reason ?? "its hub gave no reason")
                     messagesLog.info("chats out of reach", ["why": step.reason ?? ""])
                 }
             }
             guard let self, !Task.isCancelled else { return }
             self.following = nil
+            self.chats.asked([])
             messagesLog.warn("chats follow ended", ["next": delivered ? "followed again" : "waits for the broker"])
             if delivered { self.follow() } else { self.awaitBroker() }
         }
@@ -387,10 +395,14 @@ enum VigilMessagesPanel {
     }
 
     /// A chat popped out into a window of its own, on `chat`.
-    static func window(chat: String?) {
+    static func window(chat: String?, takeFocus: Bool = true) {
+        func present(_ window: NSWindow) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            if takeFocus { window.makeKeyAndOrderFront(nil) } else { window.orderFrontRegardless() }
+        }
         if let chat { chosen.id = chat }
         if let shown {
-            shown.makeKeyAndOrderFront(nil)
+            present(shown)
             return
         }
         let window = NSWindow(contentViewController: NSHostingController(
@@ -403,7 +415,7 @@ enum VigilMessagesPanel {
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
             MainActor.assumeIsolated { shown = nil }
         }
-        window.makeKeyAndOrderFront(nil)
+        present(window)
         messagesLog.info("messages opened", ["where": "window"])
     }
 
@@ -506,9 +518,21 @@ final class VigilMessageAlerts {
 
 private struct VigilMessagesWindow: View {
     @ObservedObject var chosen: VigilMessagesPanel.Chosen
+    @ObservedObject private var chats = VigilMessageStore.shared.chats
 
     var body: some View {
-        VigilChat(chats: VigilMessageStore.shared.chats, chosen: $chosen.id)
+        VStack(spacing: 0) {
+            if !chats.asks.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading) {
+                        VigilFallbackCards(chats: chats) { request in
+                            messagesLog.info("fallback card appeared", ["request": request])
+                        }
+                    }.padding()
+                }.frame(maxHeight: 360)
+            }
+            VigilChat(chats: chats, chosen: $chosen.id)
+        }
     }
 }
 

@@ -59,6 +59,7 @@ struct VigilPhoneRoot: View {
             .badge(messages.unread)
         }
         .environmentObject(model)
+        .safeAreaInset(edge: .top, spacing: 0) { PhoneFallbackCards() }
         // vigil://pane/<id> (a request's Go there, a row of the activity).
         .onOpenURL { url in
             Task { @MainActor in

@@ -27,10 +27,14 @@ struct VigilAsk: View {
     var since: Double?
     /// What came of an earlier answer to it here, in the host's words.
     var answered: String?
+    var mac: String?
     /// The person's answer; what came of it, in the host's words.
     let answer: @MainActor (_ press: Asks.Press) async throws -> String
     let pressedByPerson: @MainActor () -> Bool
     @State private var said: String?
+    #if os(iOS)
+        @State private var forms = Authz.Forms()
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -48,9 +52,23 @@ struct VigilAsk: View {
             }
             if let because = standing.because { Text(because).inkText(.detail) }
             let bindings = standing.bindings
-            Authz.AskView(
-                standing.ask, binding: { prompt in bindings[prompt.id] },
-                answer: { given, typed, shown, owner in try await give(given, typed: typed, shown: shown, owner: owner) })
+            #if os(iOS)
+                // The Mac accepts its own owner's proof only. Use Authz's card
+                // with a location in place of its local authentication control.
+                Attention.RequestCard(standing.ask.request) { prompt in
+                    standing.ask.card(of: prompt, forms: forms, finger: false) { _, drawn in
+                        Label("\(drawn.action.title) on \(mac ?? "the host Mac")", systemImage: "lock")
+                            .font(.callout)
+                    } answer: { given, typed in
+                        guard let shown = bindings[prompt.id] else { throw Refused(description: "This question changed.") }
+                        try await give(given, typed: typed, shown: shown, owner: false)
+                    }
+                } ended: { _ in }
+            #else
+                Authz.AskView(
+                    standing.ask, binding: { prompt in bindings[prompt.id] },
+                    answer: { given, typed, shown, owner in try await give(given, typed: typed, shown: shown, owner: owner) })
+            #endif
             if let line = said ?? answered { Text(line).inkText(.detail) }
         }
         .padding(.top, 2)
@@ -68,6 +86,23 @@ struct VigilAsk: View {
     }
 
     private struct Refused: Error, CustomStringConvertible { let description: String }
+}
+
+/// All the asks this host is holding, including ones unrelated to a pane or chat.
+struct VigilFallbackCards: View {
+    @ObservedObject var chats: VigilChats
+    var mac: String?
+    var appeared: (String) -> Void
+
+    var body: some View {
+        ForEach(chats.asks) { ask in
+            VigilAsk(standing: ask, heading: mac, mac: mac,
+                     answer: { try await chats.host.answer($0) }, pressedByPerson: chats.host.pressedByPerson)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onAppear { appeared(ask.id) }
+            Divider()
+        }
+    }
 }
 
 /// The lasting answer that let a post through to a member, said under the
