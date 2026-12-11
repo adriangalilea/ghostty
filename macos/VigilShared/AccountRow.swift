@@ -19,6 +19,10 @@ struct AccountRow: View {
     let router: String
     let now: Date
     let cached: Bool
+    /// The model the pane runs, as its agent reports it, and as a person
+    /// names it: a window of another model is drawn quiet, saying so.
+    var model: String? = nil
+    var modelName: String? = nil
     var showsIdentity = true
     /// One of several to choose from: its login's email and check time are
     /// left to the pane's own account above it.
@@ -64,11 +68,12 @@ struct AccountRow: View {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: .inkGap, verticalSpacing: .inkTight) {
                     ForEach(Array(account.limits.enumerated()), id: \.offset) { _, limit in
                         let used = limit.percent(at: now)
+                        let applies = limit.gates(model)
                         GridRow {
                             Text(Self.name(limit)).inkText(.caption)
                             ProgressView(value: min(max((used ?? 0) / 100, 0), 1))
                                 .progressViewStyle(.ink)
-                                .tint(Self.tone(limit, used: used).color)
+                                .tint(applies ? Self.tone(limit, used: used).color : InkTone.neutral.color)
                                 .frame(width: metrics.height * 3)
                                 .gridCellAnchor(.leading)
                             Text(used.map { "\(Int($0.rounded()))%" } ?? "–").inkText(.caption).monospacedDigit()
@@ -81,9 +86,11 @@ struct AccountRow: View {
                                 }
                                 let note = Self.note(limit, used: used, now: now)
                                 if !note.isEmpty { Text(note).inkText(.caption) }
+                                if !applies { Text("does not limit \(modelName ?? "this pane's model")").inkText(.caption) }
                             }
                             .monospacedDigit()
                         }
+                        .opacity(applies ? 1 : 0.6)
                     }
                 }
             }
@@ -104,8 +111,12 @@ struct AccountRow: View {
     /// window that rolled over since it was measured has no known use.
     static func tone(_ limit: AgentAccounts.Limit, used: Double?) -> InkTone {
         guard let used else { return .neutral }
-        return limit.spent ? .bad : used >= 80 ? .warn : .info
+        return limit.spent ? .bad : used >= nearPercent ? .warn : .info
     }
+
+    /// Used past this, a window reads close to its end: the label's warning
+    /// and the bar's alike. agent-hud says only spent; this is vigil's.
+    static let nearPercent = 80.0
 
     /// Beside a limit's number: when it resets, or that it rolled over
     /// since anyone measured it.

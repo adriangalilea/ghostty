@@ -47,8 +47,50 @@ struct PaneAccount: Equatable {
         if block != nil { return .out }
         guard let accounts, let account = accounts.account(profile) else { return .plain }
         if account.login.state == .loggedOut || accounts.route(for: menu?.model)?.spent.contains(profile) == true { return .out }
-        if account.usage.error == nil, account.limits.contains(where: { $0.spent || ($0.percent(at: now) ?? 0) >= 80 }) { return .near }
+        if nearest(account, now: now) != nil { return .near }
         return .plain
+    }
+
+    /// The model the pane runs, as a person names it ("Opus 5.5" for
+    /// `claude-opus-5-5`); nil until its agent said.
+    var modelName: String? {
+        guard let model = menu?.model else { return nil }
+        guard model.hasPrefix("claude-") else { return model }
+        let parts = model.dropFirst("claude-".count).split(separator: "-")
+        guard let family = parts.first else { return model }
+        let version = parts.dropFirst().joined(separator: ".")
+        return family.prefix(1).uppercased() + family.dropFirst() + (version.isEmpty ? "" : " " + version)
+    }
+
+    /// Of the windows that stop a turn of the pane's model, the fullest:
+    /// spent, or at `AccountRow.nearPercent` or more. A window of another
+    /// model never colours this pane's label.
+    private func nearest(_ account: AgentAccounts.Account, now: Date) -> (limit: AgentAccounts.Limit, used: Double)? {
+        guard account.usage.error == nil else { return nil }
+        return account.limits
+            .filter { $0.gates(menu?.model) }
+            .compactMap { limit in limit.percent(at: now).map { (limit: limit, used: $0) } }
+            .filter { $0.limit.spent || $0.used >= AccountRow.nearPercent }
+            .max { $0.used < $1.used }
+    }
+
+    /// Why the label wears its colour, in the card under the account: the
+    /// one window that decided it, for this pane's model. nil when plain.
+    func why(_ accounts: AgentAccounts?, now: Date) -> (said: String, tone: InkTone)? {
+        guard block == nil, switching == nil, failed == nil,
+              let accounts, let account = accounts.account(profile) else { return nil }
+        if account.login.state == .loggedOut { return ("Signed out: no turn can run on it.", .bad) }
+        let model = modelName ?? "this pane's model"
+        let fullest = nearest(account, now: now)
+        let window = fullest.map { limit in
+            ": \(AccountRow.name(limit.limit)) at \(Int(limit.used.rounded()))%"
+                + (limit.limit.resets.map { ", resets in " + AccountRow.span(from: now, to: $0) } ?? "")
+        } ?? ""
+        if accounts.route(for: menu?.model)?.spent.contains(profile) == true {
+            return ("Spent for \(model)\(window). \(router) passes it over while another account is left.", .bad)
+        }
+        if fullest != nil { return ("Close to its limit for \(model)\(window).", .warn) }
+        return nil
     }
 
     struct Line {
@@ -209,7 +251,12 @@ struct PaneAccountCard: View {
         VStack(alignment: .leading, spacing: .inkBlock) {
             if let mine = lines.first(where: { $0.account.name == account.profile }) {
                 AccountRow(account: mine.account, current: true, pick: mine.pick, spent: mine.spent,
-                           router: account.router, now: now, cached: cached)
+                           router: account.router, now: now, cached: cached,
+                           model: account.menu?.model, modelName: account.modelName)
+                // The label's colour, said: which window, for which model.
+                if let why = account.why(reading?.facts, now: now) {
+                    Text(why.said).inkText(.caption).foregroundStyle(why.tone.color)
+                }
             } else {
                 switch reading {
                 case .failed(let why): Text(why).inkText(.detail)
@@ -288,7 +335,8 @@ struct PaneAccountCard: View {
             send(account.selection(name, login: line.account.account).map { .resume($0) })
         }) {
             AccountRow(account: line.account, current: false, pick: line.pick, spent: line.spent,
-                       router: account.router, now: now, cached: cached, compact: true)
+                       router: account.router, now: now, cached: cached,
+                       model: account.menu?.model, modelName: account.modelName, compact: true)
             if line.usable {
                 HStack(alignment: .firstTextBaseline) {
                     Text(account.busy ? "Continue here after this turn" : "Continue here")
@@ -381,23 +429,40 @@ private struct AccountChoice<Content: View>: View {
         let row: String
         var hover: Bool
     }
-    @Published var open: Open?
-    private var onLabel = false
-    private var inCard = false
+    /// A card that goes is left by the pointer, whatever its own hover last
+    /// said: a card dismissed under the pointer never says so, and a stale
+    /// "in the card" kept every later card open for good.
+    @Published var open: Open? { didSet { if open?.row != oldValue?.row { inCard = nil } } }
+    /// The row whose label, and whose card, the pointer is over: by row, so
+    /// the leaving of one label told after the arrival on the next is not
+    /// taken for leaving the next.
+    private var onLabel: String?
+    private var inCard: String?
     /// The pointer's crossing from the label to the card's edge, over neither.
     private static let crossing: Duration = .milliseconds(250)
+    /// How long the pointer rests on a label before its card opens: a
+    /// pointer passing over the sidebar on its way elsewhere opens nothing.
+    private static let rest: Duration = .milliseconds(350)
 
     func pointer(onLabel inside: Bool, row: String) {
-        onLabel = inside
         if inside {
-            if open?.row != row { open = .init(row: row, hover: true) }
+            onLabel = row
+            guard open?.row != row else { return }
+            // One card already open under the hand: the next label takes it
+            // at once, as a menu bar's menus do.
+            if open?.hover == true { open = .init(row: row, hover: true); return }
+            Task { @MainActor in
+                try? await Task.sleep(for: Self.rest)
+                if onLabel == row, open?.row != row, open?.hover != false { open = .init(row: row, hover: true) }
+            }
         } else {
+            if onLabel == row { onLabel = nil }
             closeHover(row)
         }
     }
 
     func pointer(inCard inside: Bool, row: String) {
-        inCard = inside
+        if inside { inCard = row } else if inCard == row { inCard = nil }
         if !inside { closeHover(row) }
     }
 
@@ -405,7 +470,7 @@ private struct AccountChoice<Content: View>: View {
         guard open == .init(row: row, hover: true) else { return }
         Task { @MainActor in
             try? await Task.sleep(for: Self.crossing)
-            if !onLabel, !inCard, open == .init(row: row, hover: true) { open = nil }
+            if onLabel != row, inCard != row, open == .init(row: row, hover: true) { open = nil }
         }
     }
 }
