@@ -41,6 +41,8 @@ final class VigilAccountFacts: ObservableObject {
     @Published private var failures: [Key: Failure] = [:]
     private enum Request { case kept, keptThenCurrent, current }
     @Published private var asking: [Key: Request] = [:]
+    /// When each Mac's document was last brought up to date, not drawn.
+    private var broughtUpToDate: [Key: Date] = [:]
 
     func reading(_ key: Key) -> Reading? { readings[key] }
     func trouble(_ key: Key) -> String? { failures[key]?.reason }
@@ -50,6 +52,11 @@ final class VigilAccountFacts: ObservableObject {
     /// details rereads the file. The picker can also request a live refresh.
     func want(_ key: Key, current: Bool, reread: Bool = false, ask: @escaping Ask) {
         if !current, !reread, readings[key]?.facts != nil { return }
+        // agent-hud asks each account at most once a minute whoever asks: a
+        // refresh sooner than that brings the same document back, and only
+        // redraws every label for nothing (a card opened twice in a row, a
+        // popover that builds its content twice).
+        if current, let at = broughtUpToDate[key], Date().timeIntervalSince(at) < 60, failures[key] == nil { return }
         if let underway = asking[key] {
             if current, underway == .kept { asking[key] = .keptThenCurrent }
             return
@@ -82,8 +89,11 @@ final class VigilAccountFacts: ObservableObject {
                 if current || reread { failures[key] = Failure(reason: why, live: current) }
                 if readings[key]?.facts == nil { readings[key] = reading }
             } else {
-                readings[key] = reading
-                if current || failures[key]?.live == false { failures[key] = nil }
+                // Every label observes this store: an equal document is not
+                // published again.
+                if readings[key] != reading { readings[key] = reading }
+                if current { broughtUpToDate[key] = Date() }
+                if (current || failures[key]?.live == false), failures[key] != nil { failures[key] = nil }
             }
             if checkNext { want(key, current: true, ask: ask) }
             // The document could not be brought up to date and none is
