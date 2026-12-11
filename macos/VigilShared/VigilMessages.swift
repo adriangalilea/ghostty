@@ -483,7 +483,7 @@ struct VigilChatList: View {
 
     static func summary(_ row: Messages.Row, people: VigilChatPeople) -> InkChat.Summary {
         let summary = row.summary, chat = summary.chat
-        let standing = chat.asksYou ? "Waiting for your answer" : "Nothing said yet"
+        let standing = chat.asksYou ? "Group approval required" : "Nothing said yet"
         return InkChat.Summary(
             chat.id.raw, title: people.title(chat), people: chat.present.filter { $0 != .you }.prefix(3).map(\.raw),
             from: summary.last?.by.raw, line: summary.last.map { InkChat.line(of: $0.words) } ?? standing,
@@ -838,12 +838,13 @@ struct VigilChatView: View {
                 }
             }
             switch delivery.stage {
+            case .waitingForPerson(card: nil): return .accepted
             case .waitingForPerson: return .awaitsApproval
             case .waitingForAgent: return .awaitsAgent
             case .handed: return .handed
             }
         }
-        let order: [InkChat.Delivery] = [.awaitsApproval, .awaitsAgent, .refused, .expired, .unknown, .handed, .recorded]
+        let order: [InkChat.Delivery] = [.awaitsApproval, .accepted, .awaitsAgent, .refused, .expired, .unknown, .handed, .recorded]
         return order.first(where: marks.contains)
     }
 
