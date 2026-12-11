@@ -23,8 +23,7 @@ struct VigilSidebarView: View {
     /// ending, a conflict, who looks, a pin) is sized from the
     /// row's text, by the one rule the phone's rows use (`PaneMarkSizes`).
     private var marks: PaneMarkSizes { PaneMarkSizes(text: 11 * scale) }
-    @State private var resumeReceipt: PaneResumeReceipt?
-    @State private var accountPresentation: PaneAccountPresentation?
+    @State private var accountShown: PaneAccountShown?
     @State private var hovered: String?
     /// The row whose fold control (its thread line open, its count folded)
     /// is under the pointer. While one is, no row wears the hover: a press
@@ -240,9 +239,6 @@ struct VigilSidebarView: View {
                     }
                     .onChange(of: model.selection) { _, selection in
                         if let selection { proxy.scrollTo(selection) }
-                    }
-                    .onChange(of: hovered) { _, row in
-                        if let row { wantAccounts(row: row) }
                     }
                     .onChange(of: activeLeafId) { _, id in
                         // The viewport moved (auto-follow, ⌘⇧J, a click):
@@ -883,7 +879,6 @@ struct VigilSidebarView: View {
 
     private func tabRow(_ tab: VigilWorkspaces.SidebarTab, session: String) -> some View {
         let collapsed = model.collapsedTabs.contains(tab.id)
-        let onlyPane = tab.panes.count == 1 ? tab.panes.first : nil
         return HStack(spacing: Grid.gap) {
             // Same silhouette either way (no layout flash on swap): the
             // FILLED variant marks the tab the window displays right now,
@@ -910,9 +905,8 @@ struct VigilSidebarView: View {
                     .font(.system(size: 9 * scale))
                     .foregroundColor(tab.captured ? .secondary : .primary.opacity(0.8))
             }
-            if collapsed, tab.panes.count == 1, let account = tab.panes.first?.account {
-                Text(account).font(.system(size: 9 * scale)).foregroundStyle(.secondary).lineLimit(1)
-                    .paneAccountLabel(row: tab.id, presentation: $accountPresentation)
+            if collapsed, tab.panes.count == 1, let pane = tab.panes.first {
+                accountLabel(pane, home: .init(row: session), row: tab.id)
             }
             if collapsed { unfold(tab.id, tab.panes.count) { model.collapsedTabs.remove(tab.id) } }
             Spacer(minLength: 4)
@@ -937,11 +931,9 @@ struct VigilSidebarView: View {
         .background(reportHit(id: tab.id, kind: .tab(session: session, anchor: tab.anchor)))
         .contentShape(Rectangle())
         .id(tab.id)
-        .paneResumeFeedback(row: tab.id, receipt: $resumeReceipt,
-                            live: tab.panes.count == 1 ? tab.panes.first.flatMap(resumeLive) : nil)
-        .paneAccountPopover(row: tab.id, presentation: $accountPresentation) {
+        .paneAccountCard(row: tab.id, shown: $accountShown) {
             if tab.panes.count == 1, let pane = tab.panes.first {
-                accountUsage(pane, home: .init(row: session))
+                accountCard(pane, home: .init(row: session), row: tab.id)
             }
         }
         .onDrag {
@@ -950,14 +942,11 @@ struct VigilSidebarView: View {
             }
             return NSItemProvider(object: tab.id as NSString)
         }
-        .sidebarAccountMenu(row: tab.id, profile: onlyPane?.accountAgent == nil ? nil : onlyPane?.account,
-                            presentation: accountPresentation) {
-            if let onlyPane { accountUsage(onlyPane, home: .init(row: session)) }
-        } items: {
+        .contextMenu {
             let home = VigilWorkspaces.RowHome(row: session)
             menu {
                 if tab.panes.count == 1, let pane = tab.panes.first {
-                    resumeItems(pane, home: home, row: tab.id)
+                    accountItem(pane, home: home, row: tab.id)
                 }
                 if let anchor = tab.anchor.map(home.there) {
                     Button {
@@ -1142,7 +1131,7 @@ struct VigilSidebarView: View {
                 }
             }
             forkMark(pane)
-            paneIdentity(pane, row: id)
+            paneIdentity(pane, row: id, home: .init(row: session))
             Spacer(minLength: 4)
             HStack(spacing: marks.gap) {
                 paneMarks(pane)
@@ -1170,9 +1159,8 @@ struct VigilSidebarView: View {
             kind: .pane(session: session, tabAnchor: tab.anchor, paneId: pane.navigationId)))
         .contentShape(Rectangle())
         .id(id)
-        .paneResumeFeedback(row: id, receipt: $resumeReceipt, live: resumeLive(pane))
-        .paneAccountPopover(row: id, presentation: $accountPresentation) {
-            accountUsage(pane, home: .init(row: session))
+        .paneAccountCard(row: id, shown: $accountShown) {
+            accountCard(pane, home: .init(row: session), row: id)
         }
         .onDrag {
             if let paneId = pane.paneId {
@@ -1180,10 +1168,7 @@ struct VigilSidebarView: View {
             }
             return NSItemProvider(object: id as NSString)
         }
-        .sidebarAccountMenu(row: id, profile: pane.accountAgent == nil ? nil : pane.account,
-                            presentation: accountPresentation) {
-            accountUsage(pane, home: .init(row: session))
-        } items: {
+        .contextMenu {
             // One order on every row: what it is called, what it holds,
             // where it is heard, what to copy of it, and its end last.
             // The same menu wherever the pane lives (`RowHome`).
@@ -1191,7 +1176,7 @@ struct VigilSidebarView: View {
             // The pane as its home names it; nil for a row with no daemon.
             let there = pane.paneId ?? (home.device != nil ? VigilRemote.split(pane.id)?.name : nil)
             menu {
-                resumeItems(pane, home: home, row: id)
+                accountItem(pane, home: home, row: id)
                 if let there {
                     Button {
                         VigilWorkspaces.shared.renameRow(
@@ -1326,7 +1311,7 @@ struct VigilSidebarView: View {
 
     /// Show the conversation's name beside a separately named pane.
     @ViewBuilder
-    private func paneIdentity(_ pane: VigilWorkspaces.SidebarPane, row: String) -> some View {
+    private func paneIdentity(_ pane: VigilWorkspaces.SidebarPane, row: String, home: VigilWorkspaces.RowHome) -> some View {
         let named = pane.conversationName.flatMap { $0 == pane.title ? nil : $0 }
         // Another agent sits where one the person named sat: said, in
         // place of this one wearing that name.
@@ -1341,10 +1326,7 @@ struct VigilSidebarView: View {
             Text(names.joined(separator: " ")).font(.system(size: 9 * scale, design: .monospaced)).foregroundStyle(.secondary)
                 .lineLimit(1).help("Also reached as " + names.joined(separator: ", "))
         }
-        if let account = pane.resumeMenu?.accountLabel(current: pane.account) ?? pane.account {
-            Text(account).font(.system(size: 9 * scale)).foregroundStyle(.secondary)
-                .lineLimit(1).paneAccountLabel(row: row, presentation: $accountPresentation)
-        }
+        accountLabel(pane, home: home, row: row)
         if let named {
             InkMiddleTruncate(named, tail: 6)
                 .font(.system(size: 9 * scale))
@@ -1354,31 +1336,51 @@ struct VigilSidebarView: View {
         }
     }
 
-    /// What a pane's Resume items are drawn from, nil where it offers none.
-    private func resumeFacts(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome) -> PaneResumeFacts? {
-        guard let menu = pane.resumeMenu, let ref = pane.liveConversation else { return nil }
-        return PaneResumeFacts(menu: menu, agent: ref.agent, conversation: ref.id, account: pane.account,
-                               block: pane.accountBlock,
-                               accounts: .init(mac: home.device, agent: ref.agent))
+    /// The pane's account as its row knows it, nil where no agent with an
+    /// account runs there.
+    private func paneAccount(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> PaneAccount? {
+        guard let profile = pane.account, let agent = pane.accountAgent else { return nil }
+        return PaneAccount(row: row, profile: profile, agent: agent, key: .init(mac: home.device, agent: agent),
+                           menu: pane.resumeMenu, conversation: pane.liveConversation?.id, resume: pane.resume,
+                           block: pane.accountBlock, busy: pane.state == .working)
     }
 
-    @ViewBuilder private func accountUsage(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome) -> some View {
-        if let profile = pane.account, let agent = pane.accountAgent {
-            PaneAccountUsage(key: .init(mac: home.device, agent: agent), profile: profile, model: pane.resumeMenu?.model) {
-                try await VigilWorkspaces.accounts(agent: agent, device: home.device, current: $0)
-            }
+    @ViewBuilder private func accountLabel(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
+        if let account = paneAccount(pane, home: home, row: row) {
+            PaneAccountLabel(account: account, read: accountsAsk(account.key))
+                .font(.system(size: 9 * scale))
+                .paneAccountLabel(row: row, shown: $accountShown)
         }
     }
 
-    @ViewBuilder private func resumeItems(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
-        if let facts = resumeFacts(pane, home: home) {
+    @ViewBuilder private func accountCard(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
+        if let account = paneAccount(pane, home: home, row: row) {
             let there = pane.paneId ?? home.there(pane.id)
-            let key = facts.accounts
-            PaneResumeItems(facts: facts, title: pane.title, row: row, receipt: $resumeReceipt,
-                            accounts: { try await VigilWorkspaces.accounts(agent: key.agent, device: key.mac, current: $0) }) {
-                try await VigilWorkspaces.shared.restartAgent(pane: there, device: home.device, request: Restart($0))
-            }
+            PaneAccountCard(account: account, read: accountsAsk(account.key),
+                            request: { try await VigilWorkspaces.shared.restartAgent(pane: there, device: home.device, request: Restart($0)) },
+                            openPane: { accountShown = nil; visitPane(pane) })
+        }
+    }
+
+    /// The menu's way to the card, for the keyboard and for anyone who
+    /// right-clicks first.
+    @ViewBuilder private func accountItem(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
+        if paneAccount(pane, home: home, row: row) != nil {
+            Button { accountShown = .init(row: row) } label: { Label("Account…", systemImage: "person.crop.circle") }
             Divider()
+        }
+    }
+
+    private func accountsAsk(_ key: VigilAccountFacts.Key) -> VigilAccountFacts.Ask {
+        { current in try await VigilWorkspaces.accounts(agent: key.agent, device: key.mac, current: current) }
+    }
+
+    private func visitPane(_ pane: VigilWorkspaces.SidebarPane) {
+        for row in model.rows {
+            for tab in row.tabs where tab.panes.contains(where: { $0.id == pane.id }) {
+                model.go(to: .pane, of: .init(row: row, tab: tab, pane: pane))
+                return
+            }
         }
     }
 
@@ -1407,28 +1409,6 @@ struct VigilSidebarView: View {
             let there = pane.paneId ?? home.there(pane.id)
             VigilWorkspaces.parkFromRow(choice, pane: there, on: home.device, expecting: pane.parking,
                                         conversation: pane.liveConversation, instance: pane.resumeMenu?.instance, window: model.hostController?.window)
-        }
-    }
-
-    /// The pane's facts its resume notice follows once the menu closed.
-    /// Between agents too: a switch stands exactly while no agent runs.
-    private func resumeLive(_ pane: VigilWorkspaces.SidebarPane) -> PaneResumeLive {
-        PaneResumeLive(menu: pane.resumeMenu, resume: pane.resume)
-    }
-
-    /// A row that offers a resume came under the pointer: its Mac's
-    /// accounts document is read as kept, when none is held yet, so its
-    /// panel opens on them. Nothing is asked of a vendor for it.
-    private func wantAccounts(row: String) {
-        for workspace in model.rows {
-            for tab in workspace.tabs {
-                let pane = row == tab.id && tab.panes.count == 1 ? tab.panes.first : tab.panes.first { "\(tab.id)#\($0.id)" == row }
-                guard let pane else { continue }
-                guard let facts = resumeFacts(pane, home: VigilWorkspaces.RowHome(row: workspace.id)) else { return }
-                let key = facts.accounts
-                VigilAccountFacts.shared.want(key, current: false) { try await VigilWorkspaces.accounts(agent: key.agent, device: key.mac, current: $0) }
-                return
-            }
         }
     }
 
@@ -1666,14 +1646,7 @@ struct VigilSidebarView: View {
     }
 
     private func problemItems(_ pane: VigilWorkspaces.SidebarPane, folded: Bool = false) -> [PaneProblemItem] {
-        func visit() {
-            for row in model.rows {
-                for tab in row.tabs where tab.panes.contains(where: { $0.id == pane.id }) {
-                    model.go(to: .pane, of: .init(row: row, tab: tab, pane: pane))
-                    return
-                }
-            }
-        }
+        func visit() { visitPane(pane) }
         let writers = pane.liveConversation.flatMap { model.writerProblems[$0] }
         guard !pane.problems.isEmpty || writers != nil || pane.ended != nil || pane.conflict != nil else { return [] }
         let subject = PaneProblemItem.Subject(key: pane.id, title: pane.title,

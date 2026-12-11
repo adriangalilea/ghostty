@@ -103,14 +103,6 @@ final class VigilSidebarHost: NSVisualEffectView {
         super.mouseDown(with: event)
     }
 
-    override func showContextMenuForSelection(_ sender: Any?) {
-        if let row = model.selection, let anchor = SidebarAccountAnchor.find(row: row, in: self) {
-            anchor.open()
-        } else {
-            super.showContextMenuForSelection(sender)
-        }
-    }
-
     // Native View → font-size actions resolve through the first responder.
     // When the sidebar owns the keyboard, its text and hit areas zoom together.
     @IBAction func increaseFontSize(_ sender: Any) { VigilSidebarSize.change(by: 1) }

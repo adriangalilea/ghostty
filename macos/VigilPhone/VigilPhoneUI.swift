@@ -373,18 +373,26 @@ struct TreeNodeView: View {
 
     /// The pane's watches, over the tree (its long press).
     @State private var showingWatches = false
-    @State private var resumeReceipt: PaneResumeReceipt?
-    @State private var accountPresentation: PaneAccountPresentation?
+    @State private var accountShown: PaneAccountShown?
     @State private var copyDetails: PhoneCopyDetails?
     @ObservedObject private var watches = VigilPhoneWatches.shared.marks
     private var foldable: Bool { !node.children.isEmpty }
 
-    /// What the pane's Resume items are drawn from, nil where it offers none.
-    private func resumeFacts(_ node: VigilPhone.Node) -> PaneResumeFacts? {
-        guard let pane = node.pane, let glance = node.glance, let menu = glance.resumeMenu, let ref = glance.reference else { return nil }
-        return PaneResumeFacts(menu: menu, agent: ref.agent, conversation: ref.id, account: glance.account,
-                               block: glance.accountBlock,
-                               accounts: .init(mac: pane.host.id, agent: ref.agent))
+    /// The pane's account as its row knows it, nil where no agent with an
+    /// account runs there.
+    private var paneAccount: PaneAccount? {
+        guard let pane = node.pane, let glance = node.glance, let profile = glance.account else { return nil }
+        return PaneAccount(row: node.id, profile: profile, agent: glance.agent, key: .init(mac: pane.host.id, agent: glance.agent),
+                           menu: glance.resumeMenu, conversation: glance.reference?.id, resume: glance.resume,
+                           block: glance.accountBlock, busy: node.state == .working)
+    }
+
+    private func readAccounts(_ key: VigilAccountFacts.Key) -> VigilAccountFacts.Ask {
+        let pane = node.pane
+        return { current in
+            guard let pane else { throw WireError.refused("This row has no pane.") }
+            return try await model.accounts(pane, agent: key.agent, current: current)
+        }
     }
 
     var body: some View {
@@ -418,7 +426,7 @@ struct TreeNodeView: View {
             if let glance = node.glance {
                 // An agent pane's meaning is its own row, its state's glyph
                 // where a face would be.
-                GlanceRow(node: node, glance: glance, accountPresentation: $accountPresentation) { marks }
+                GlanceRow(node: node, glance: glance, account: paneAccount.map { ($0, readAccounts($0.key)) }, accountShown: $accountShown) { marks }
             } else {
                 face.frame(width: Self.tree.face)
                 VStack(alignment: .leading, spacing: 0) {
@@ -482,54 +490,23 @@ struct TreeNodeView: View {
                 content.onTapGesture { if foldable { toggle() } }
             }
         }
-        .paneResumeFeedback(row: node.id, receipt: $resumeReceipt,
-                            live: node.glance.map(PaneResumeLive.init))
-        .paneAccountPopover(row: node.id, presentation: $accountPresentation) { accountUsage }
-        // A row that offers a resume reads its Mac's accounts document as
-        // kept, when none is held yet, as it comes on screen: its panel
-        // opens on them.
-        .onAppear {
-            if let pane = node.pane, let facts = resumeFacts(node) {
-                let key = facts.accounts
-                VigilAccountFacts.shared.want(key, current: false) { try await model.accounts(pane, agent: key.agent, current: $0) }
+        .paneAccountCard(row: node.id, shown: $accountShown) {
+            if let account = paneAccount, let pane = node.pane {
+                PaneAccountCard(account: account, read: readAccounts(account.key),
+                                request: { try await model.restart(pane, request: Restart($0)) },
+                                openPane: { accountShown = nil; model.opening = pane })
             }
         }
-        .modifier(AccountContextMenu(usage: accountUsage, items: { menuItems }))
+        .contextMenu { menuItems }
         .sheet(item: $copyDetails) { $0 }
         .sheet(isPresented: $showingWatches) {
             if let ref = node.pane { PhonePaneWatches(ref: ref) }
         }
     }
 
-    private var accountUsage: PaneAccountUsage? {
-        guard let pane = node.pane, let glance = node.glance, let profile = glance.account else { return nil }
-        return PaneAccountUsage(key: .init(mac: pane.host.id, agent: glance.agent), profile: profile, model: glance.resumeMenu?.model) {
-            try await model.accounts(pane, agent: glance.agent, current: $0)
-        }
-    }
-
-    /// The system draws the running account beside the actions on long press.
-    /// Keep its ordinary preview for a row without an agent account.
-    private struct AccountContextMenu<Items: View>: ViewModifier {
-        let usage: PaneAccountUsage?
-        @ViewBuilder let items: () -> Items
-
-        @ViewBuilder func body(content: Content) -> some View {
-            if let usage {
-                content.contextMenu(menuItems: items) { usage }
-            } else {
-                content.contextMenu(menuItems: items)
-            }
-        }
-    }
-
     @ViewBuilder private var menuItems: some View {
-        if let pane = node.pane, let facts = resumeFacts(node) {
-            let agent = facts.accounts.agent
-            PaneResumeItems(facts: facts, title: node.title, row: node.id, receipt: $resumeReceipt,
-                            accounts: { try await model.accounts(pane, agent: agent, current: $0) }) {
-                try await model.restart(pane, request: Restart($0))
-            }
+        if paneAccount != nil {
+            Button { accountShown = .init(row: node.id) } label: { Label("Account…", systemImage: "person.crop.circle") }
         }
         if let ref = node.glance?.reference, let host = model.host(of: node) {
             Button { copyDetails = PhoneCopyDetails(conversation: ref, host: host) } label: {
@@ -868,7 +845,9 @@ struct ConflictDetail: View {
 struct GlanceRow<Marks: View>: View {
     let node: VigilPhone.Node
     let glance: PaneGlance
-    @Binding var accountPresentation: PaneAccountPresentation?
+    /// Its agent's account and how its Mac's accounts are read, where one runs.
+    let account: (PaneAccount, VigilAccountFacts.Ask)?
+    @Binding var accountShown: PaneAccountShown?
     @ViewBuilder let marks: () -> Marks
 
     private var state: AgentState { node.state ?? .idle }
@@ -887,9 +866,9 @@ struct GlanceRow<Marks: View>: View {
                     Text(e).font(.subheadline)
                 }
                 Text(node.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                if let account = glance.resumeMenu?.accountLabel(current: glance.account) ?? glance.account {
-                    Text(account).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        .paneAccountLabel(row: node.id, presentation: $accountPresentation)
+                if let (account, read) = account {
+                    PaneAccountLabel(account: account, read: read).font(.caption)
+                        .paneAccountLabel(row: node.id, shown: $accountShown)
                 }
                 Image(systemName: "bubble.left.and.text.bubble.right")
                     .font(.caption2)

@@ -3,16 +3,15 @@ import Foundation
 import Log
 import VigilWire
 
-/// The Resume menus' steps in the app's record, whichever app draws them.
+/// A pane's account switches in the app's record, whichever app draws them.
 let resumeLog = Log.log.scope("resume")
 
 /// Each Mac's agent accounts as its router knows them (`AgentAccounts`,
-/// `Open.accounts`), for the Resume as panel of a pane there. Read on the
-/// pane's Mac by its hub from the document agent-hud keeps; held here only
-/// to draw. A row that offers a resume coming under the person's hand
-/// reads the document as it is kept, once, so the panel opens on it; the
-/// panel opening asks for it brought up to date and draws that when it
-/// arrives.
+/// `Open.accounts`), for the account label and card of a pane there
+/// (`PaneAccount`). Read on the pane's Mac by its hub from the document
+/// agent-hud keeps; held here only to draw. A label read it as kept, once,
+/// when its row first shows; the card opening asks for it brought up to
+/// date and draws that in place when it arrives.
 @MainActor
 final class VigilAccountFacts: ObservableObject {
     static let shared = VigilAccountFacts()
