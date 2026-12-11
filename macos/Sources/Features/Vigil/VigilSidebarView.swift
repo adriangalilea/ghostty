@@ -1348,6 +1348,8 @@ struct VigilSidebarView: View {
                                 openPane: { PaneAccountCards.shared.open = nil; visitPane(pane) })
             }
             .font(.system(size: 9 * scale))
+        } else if let status = PaneSwitchLabel.shows(pane.resume) {
+            PaneSwitchLabel(status: status).font(.system(size: 9 * scale))
         }
     }
 

@@ -139,6 +139,35 @@ struct PaneAccountLabel<Card: View>: View {
     }
 }
 
+/// Between agents (the one that ended, the one not yet speaking) a pane has
+/// no account of its own to read, only its switch: the label says that
+/// alone, so the row never goes blank while a switch runs or after it
+/// failed.
+struct PaneSwitchLabel: View {
+    let status: Restart.Status
+
+    var body: some View {
+        let failed = status.phase.needsPerson
+        HStack(spacing: 2) {
+            Text("→ " + status.account)
+            if failed {
+                Image(systemName: "exclamationmark.circle.fill")
+            } else {
+                Image(systemName: status.phase == .waiting ? "clock" : "arrow.triangle.2.circlepath")
+                    .symbolEffect(.rotate, options: .repeating, isActive: status.phase != .waiting)
+            }
+        }
+        .foregroundStyle(failed ? InkTone.bad.color : .secondary)
+        .padding(.horizontal, .inkTight)
+        .lineLimit(1)
+    }
+
+    /// A switch the row must still say: under way, or ended other than asked.
+    static func shows(_ status: Restart.Status?) -> Restart.Status? {
+        status.flatMap { !$0.phase.over || $0.phase.needsPerson ? $0 : nil }
+    }
+}
+
 extension PaneAccount {
     static func tint(_ cue: Cue) -> Color {
         switch cue {

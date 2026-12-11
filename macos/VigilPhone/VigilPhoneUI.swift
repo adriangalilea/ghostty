@@ -395,6 +395,8 @@ struct TreeNodeView: View {
                                 openPane: { PaneAccountCards.shared.open = nil; model.opening = pane })
             }
             .font(.caption)
+        } else if let status = PaneSwitchLabel.shows(node.glance?.resume) {
+            PaneSwitchLabel(status: status).font(.caption)
         }
     }
 
