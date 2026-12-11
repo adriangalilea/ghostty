@@ -38,18 +38,19 @@ final class VigilAccountFacts: ObservableObject {
 
     @Published private(set) var readings: [Key: Reading] = [:]
     /// Why the facts drawn could not be brought up to date at the last ask.
-    @Published private(set) var troubles: [Key: String] = [:]
+    private struct Failure { let reason: String; let live: Bool }
+    @Published private var failures: [Key: Failure] = [:]
     private enum Request { case kept, keptThenCurrent, current }
     @Published private var asking: [Key: Request] = [:]
 
     func reading(_ key: Key) -> Reading? { readings[key] }
+    func trouble(_ key: Key) -> String? { failures[key]?.reason }
     func checking(_ key: Key) -> Bool { asking[key] == .current || asking[key] == .keptThenCurrent }
 
-    /// Ask the pane's Mac for its accounts. Not `current` (a row under the
-    /// hand): only when none are held. `current` (the panel opened): always,
-    /// once at a time.
-    func want(_ key: Key, current: Bool, ask: @escaping Ask) {
-        if !current, readings[key]?.facts != nil { return }
+    /// Prefetch a missing document as a row appears. Opening its account
+    /// details rereads the file. The picker can also request a live refresh.
+    func want(_ key: Key, current: Bool, reread: Bool = false, ask: @escaping Ask) {
+        if !current, !reread, readings[key]?.facts != nil { return }
         if let underway = asking[key] {
             if current, underway == .kept { asking[key] = .keptThenCurrent }
             return
@@ -79,11 +80,11 @@ final class VigilAccountFacts: ObservableObject {
             // Only a document brought up to date ends the warning: one read
             // as kept says nothing of whether a refresh would succeed.
             if case .failed(let why) = reading {
-                if current { troubles[key] = why }
+                if current || reread { failures[key] = Failure(reason: why, live: current) }
                 if readings[key]?.facts == nil { readings[key] = reading }
             } else {
                 readings[key] = reading
-                if current { troubles[key] = nil }
+                if current || failures[key]?.live == false { failures[key] = nil }
             }
             if checkNext { want(key, current: true, ask: ask) }
             // The document could not be brought up to date and none is

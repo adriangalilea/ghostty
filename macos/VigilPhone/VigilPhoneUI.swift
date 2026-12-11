@@ -374,6 +374,7 @@ struct TreeNodeView: View {
     /// The pane's watches, over the tree (its long press).
     @State private var showingWatches = false
     @State private var resumeReceipt: PaneResumeReceipt?
+    @State private var accountPresentation: PaneAccountPresentation?
     @State private var copyDetails: PhoneCopyDetails?
     @ObservedObject private var watches = VigilPhoneWatches.shared.marks
     private var foldable: Bool { !node.children.isEmpty }
@@ -389,11 +390,6 @@ struct TreeNodeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             row
-            if let usage = node.glance?.providerUsage {
-                PaneUsageRow(usage: usage)
-                    .padding(.leading, Self.tree.leading(depth) + Self.tree.face + Self.gap)
-                    .padding(.trailing, Self.tree.edge)
-            }
             // An agent pane with a glance is drawn by its meaning (`row`):
             // no live terminal, so no surface, no stream, no renderer.
             if let ref = node.pane, node.glance == nil, node.rows > 0, node.cols > 0 {
@@ -422,7 +418,7 @@ struct TreeNodeView: View {
             if let glance = node.glance {
                 // An agent pane's meaning is its own row, its state's glyph
                 // where a face would be.
-                GlanceRow(node: node, glance: glance) { marks }
+                GlanceRow(node: node, glance: glance, accountPresentation: $accountPresentation) { marks }
             } else {
                 face.frame(width: Self.tree.face)
                 VStack(alignment: .leading, spacing: 0) {
@@ -488,6 +484,7 @@ struct TreeNodeView: View {
         }
         .paneResumeFeedback(row: node.id, receipt: $resumeReceipt,
                             live: node.glance.map(PaneResumeLive.init))
+        .paneAccountPopover(row: node.id, presentation: $accountPresentation) { accountUsage }
         // A row that offers a resume reads its Mac's accounts document as
         // kept, when none is held yet, as it comes on screen: its panel
         // opens on them.
@@ -497,74 +494,98 @@ struct TreeNodeView: View {
                 VigilAccountFacts.shared.want(key, current: false) { try await model.accounts(pane, agent: key.agent, current: $0) }
             }
         }
-        .contextMenu {
-            if let pane = node.pane, let facts = resumeFacts(node) {
-                let agent = facts.accounts.agent
-                PaneResumeItems(facts: facts, title: node.title, row: node.id, receipt: $resumeReceipt,
-                                accounts: { try await model.accounts(pane, agent: agent, current: $0) }) {
-                    try await model.restart(pane, request: Restart($0))
-                }
-            }
-            if let ref = node.glance?.reference, let host = model.host(of: node) {
-                Button { copyDetails = PhoneCopyDetails(conversation: ref, host: host) } label: {
-                    Label("Conversation Details", systemImage: "info.circle")
-                }
-            }
-            if node.pin != nil {
-                Button { model.pin(node, !node.pinned) } label: {
-                    Label(node.pinned ? "Unpin" : "Pin", systemImage: node.pinned ? PinMark.unpinSymbol : "pin")
-                }
-            }
-            // The watches whose verdict reaches it, as the Mac's row offers them.
-            if let ref = node.pane, !watches.watches(root: ref.host.id, pane: ref.pane).isEmpty {
-                Button { showingWatches = true } label: { Label("Watches", systemImage: "binoculars") }
-            }
-            // Move To another Mac, its home away or not: the destination
-            // reads from what it last heard of it.
-            if node.kind != .host { Section { PhoneMoveItems(node: node) } }
-            if let host = model.host(of: node), model.reachable(host) {
-                if node.kind == .host {
-                    QuickCreateItems(host: host)
-                } else {
-                    Section {
-                        CreateItems(host: host, anchor: node.anchor, splits: node.kind == .pane,
-                                    forks: node.kind == .pane && node.glance?.conversation != nil,
-                                    folder: node.anchor.flatMap { model.folder(of: $0, on: host) }) { ref in
-                            model.typeInto = ref
-                            model.opening = ref
-                        }
-                    }
-                }
-            }
-            if let pane = node.pane, let glance = node.glance {
-                PhoneParkItems(ref: pane, glance: glance)
-            } else if node.kind == .workspace || node.kind == .tab,
-                      let host = model.host(of: node), node.pin != nil {
-                PaneParkMenu(standing: nil, live: false, policy: nil, group: { action in
-                    model.parkGroup(action, host: host, node: node)
-                }, choose: { _ in })
-            }
-            // The ids we communicate by, each where it exists.
-            if let pane = node.paneId {
-                Section {
-                    CopyItem(label: "Copy Pane ID", value: pane)
-                    if let name = node.glance?.title { CopyItem(label: "Copy Conversation Name", value: name) }
-                    if let id = node.glance?.conversation { CopyItem(label: "Copy Conversation ID", value: id) }
-                }
-            }
-            if let host = model.host(of: node), model.reachable(host) {
-                switch node.kind {
-                case .pane:
-                    if let pane = node.paneId { Section { CloseItems(host: host, anchor: pane) } }
-                case .tab:
-                    if let anchor = node.anchor { Section { CloseItems(host: host, anchor: anchor, pane: false) } }
-                case .host, .workspace: EmptyView()
-                }
-            }
-        }
+        .modifier(AccountContextMenu(usage: accountUsage, items: { menuItems }))
         .sheet(item: $copyDetails) { $0 }
         .sheet(isPresented: $showingWatches) {
             if let ref = node.pane { PhonePaneWatches(ref: ref) }
+        }
+    }
+
+    private var accountUsage: PaneAccountUsage? {
+        guard let pane = node.pane, let glance = node.glance, let profile = glance.account else { return nil }
+        return PaneAccountUsage(key: .init(mac: pane.host.id, agent: glance.agent), profile: profile, model: glance.resumeMenu?.model) {
+            try await model.accounts(pane, agent: glance.agent, current: $0)
+        }
+    }
+
+    /// The system draws the running account beside the actions on long press.
+    /// Keep its ordinary preview for a row without an agent account.
+    private struct AccountContextMenu<Items: View>: ViewModifier {
+        let usage: PaneAccountUsage?
+        @ViewBuilder let items: () -> Items
+
+        @ViewBuilder func body(content: Content) -> some View {
+            if let usage {
+                content.contextMenu(menuItems: items) { usage }
+            } else {
+                content.contextMenu(menuItems: items)
+            }
+        }
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        if let pane = node.pane, let facts = resumeFacts(node) {
+            let agent = facts.accounts.agent
+            PaneResumeItems(facts: facts, title: node.title, row: node.id, receipt: $resumeReceipt,
+                            accounts: { try await model.accounts(pane, agent: agent, current: $0) }) {
+                try await model.restart(pane, request: Restart($0))
+            }
+        }
+        if let ref = node.glance?.reference, let host = model.host(of: node) {
+            Button { copyDetails = PhoneCopyDetails(conversation: ref, host: host) } label: {
+                Label("Conversation Details", systemImage: "info.circle")
+            }
+        }
+        if node.pin != nil {
+            Button { model.pin(node, !node.pinned) } label: {
+                Label(node.pinned ? "Unpin" : "Pin", systemImage: node.pinned ? PinMark.unpinSymbol : "pin")
+            }
+        }
+        // The watches whose verdict reaches it, as the Mac's row offers them.
+        if let ref = node.pane, !watches.watches(root: ref.host.id, pane: ref.pane).isEmpty {
+            Button { showingWatches = true } label: { Label("Watches", systemImage: "binoculars") }
+        }
+        // Move To another Mac, its home away or not: the destination
+        // reads from what it last heard of it.
+        if node.kind != .host { Section { PhoneMoveItems(node: node) } }
+        if let host = model.host(of: node), model.reachable(host) {
+            if node.kind == .host {
+                QuickCreateItems(host: host)
+            } else {
+                Section {
+                    CreateItems(host: host, anchor: node.anchor, splits: node.kind == .pane,
+                                forks: node.kind == .pane && node.glance?.conversation != nil,
+                                folder: node.anchor.flatMap { model.folder(of: $0, on: host) }) { ref in
+                        model.typeInto = ref
+                        model.opening = ref
+                    }
+                }
+            }
+        }
+        if let pane = node.pane, let glance = node.glance {
+            PhoneParkItems(ref: pane, glance: glance)
+        } else if node.kind == .workspace || node.kind == .tab,
+                  let host = model.host(of: node), node.pin != nil {
+            PaneParkMenu(standing: nil, live: false, policy: nil, group: { action in
+                model.parkGroup(action, host: host, node: node)
+            }, choose: { _ in })
+        }
+        // The ids we communicate by, each where it exists.
+        if let pane = node.paneId {
+            Section {
+                CopyItem(label: "Copy Pane ID", value: pane)
+                if let name = node.glance?.title { CopyItem(label: "Copy Conversation Name", value: name) }
+                if let id = node.glance?.conversation { CopyItem(label: "Copy Conversation ID", value: id) }
+            }
+        }
+        if let host = model.host(of: node), model.reachable(host) {
+            switch node.kind {
+            case .pane:
+                if let pane = node.paneId { Section { CloseItems(host: host, anchor: pane) } }
+            case .tab:
+                if let anchor = node.anchor { Section { CloseItems(host: host, anchor: anchor, pane: false) } }
+            case .host, .workspace: EmptyView()
+            }
         }
     }
 
@@ -847,6 +868,7 @@ struct ConflictDetail: View {
 struct GlanceRow<Marks: View>: View {
     let node: VigilPhone.Node
     let glance: PaneGlance
+    @Binding var accountPresentation: PaneAccountPresentation?
     @ViewBuilder let marks: () -> Marks
 
     private var state: AgentState { node.state ?? .idle }
@@ -865,7 +887,10 @@ struct GlanceRow<Marks: View>: View {
                     Text(e).font(.subheadline)
                 }
                 Text(node.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                if let account = glance.resumeMenu?.accountLabel(current: glance.account) ?? glance.account { Text(account).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if let account = glance.resumeMenu?.accountLabel(current: glance.account) ?? glance.account {
+                    Text(account).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .paneAccountLabel(row: node.id, presentation: $accountPresentation)
+                }
                 Image(systemName: "bubble.left.and.text.bubble.right")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
