@@ -80,13 +80,38 @@ struct PaneAccount: Equatable {
 
 /// The account's name on a pane row, in its state's colour, with what a
 /// switch is doing: the one place a row says anything of its account.
-struct PaneAccountLabel: View {
+struct PaneAccountLabel<Card: View>: View {
     let account: PaneAccount
     let read: VigilAccountFacts.Ask
+    /// The card it opens, hung from the label itself.
+    @ViewBuilder let card: () -> Card
     @ObservedObject private var store = VigilAccountFacts.shared
+    @ObservedObject private var cards = PaneAccountCards.shared
+    @State private var hovered = false
+
+    private var open: Bool { cards.open?.row == account.row }
 
     var body: some View {
         cued
+            .padding(.horizontal, .inkTight)
+            // Under the hand it reads as what it is: something to press.
+            .background((hovered || open) ? Color.inkRowHover : .clear, in: Capsule())
+            .contentShape(Capsule())
+            #if os(macOS)
+            .pointerStyle(.link)
+            #endif
+            .inkHover { inside in
+                hovered = inside
+                cards.pointer(onLabel: inside, row: account.row)
+            }
+            .onTapGesture { cards.open = .init(row: account.row, hover: false) }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { cards.open = .init(row: account.row, hover: false) }
+            .inkPopover(isPresented: Binding(get: { open }, set: { shown in
+                if !shown, open { cards.open = nil }
+            }), attachment: .arrow()) {
+                card().inkHover { inside in cards.pointer(inCard: inside, row: account.row) }
+            }
             // Its colour needs the accounts as last kept: read once when the
             // row first shows, never asked of a provider for it.
             .task(id: account.key) { store.want(account.key, current: false, ask: read) }
@@ -108,26 +133,18 @@ struct PaneAccountLabel: View {
                     Text(account.profile)
                 }
             }
-            .foregroundStyle(Self.tint(cue))
+            .foregroundStyle(PaneAccount.tint(cue))
             .lineLimit(1)
-            .help(Self.help(cue, account: account))
         }
     }
+}
 
-    static func tint(_ cue: PaneAccount.Cue) -> Color {
+extension PaneAccount {
+    static func tint(_ cue: Cue) -> Color {
         switch cue {
         case .plain, .switching: .secondary
         case .near: InkTone.warn.color
         case .out, .failed: InkTone.bad.color
-        }
-    }
-
-    static func help(_ cue: PaneAccount.Cue, account: PaneAccount) -> String {
-        switch cue {
-        case .switching(let to, true): "Continues on \(to) when its turn ends"
-        case .switching(let to, false): "Moving to \(to)"
-        case .failed: "The move to another account did not finish"
-        default: "\(account.agentName) runs on \(account.profile)"
         }
     }
 }
@@ -148,10 +165,10 @@ struct PaneAccountCard: View {
     @State private var confirming: String?
 
     var body: some View {
+        // The popover sets the width; what it holds pads itself, once.
         TimelineView(.periodic(from: .now, by: 60)) { clock in
             content(now: clock.date)
         }
-        .frame(width: 340, alignment: .leading)
         .padding(.inkBlock)
         .task(id: account.key) { store.want(account.key, current: true, ask: read) }
     }
@@ -233,30 +250,34 @@ struct PaneAccountCard: View {
         }
     }
 
+    /// Another account: the whole row is the press that continues there.
+    /// One that cannot take a turn stays readable, its state saying why,
+    /// and offers nothing to press.
     private func other(_ line: PaneAccount.Line, now: Date, cached: Bool) -> some View {
         let name = line.account.name
-        return VStack(alignment: .leading, spacing: .inkGap) {
+        return AccountChoice(usable: line.usable, choose: {
+            send(account.selection(name, login: line.account.account).map { .resume($0) })
+        }) {
             AccountRow(account: line.account, current: false, pick: line.pick, spent: line.spent,
-                       router: account.router, now: now, cached: cached)
-            HStack {
-                Spacer()
-                if account.busy, line.usable {
-                    if confirming == name {
-                        Button("End the turn and continue now", role: .destructive) {
-                            send(account.selection(name, login: line.account.account).map { .resumeNow($0) })
+                       router: account.router, now: now, cached: cached, compact: true)
+            if line.usable {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(account.busy ? "Continue here after this turn" : "Continue here")
+                        .inkText(.caption).foregroundStyle(Color.accentColor)
+                    Spacer()
+                    if account.busy {
+                        if confirming == name {
+                            Button("End the turn and continue now", role: .destructive) {
+                                send(account.selection(name, login: line.account.account).map { .resumeNow($0) })
+                            }
+                        } else {
+                            Button("Now…") { confirming = name }
                         }
-                    } else {
-                        Button("Now…") { confirming = name }
                     }
                 }
-                Button(account.busy ? "Continue on \(name) after this turn" : "Continue on \(name)") {
-                    send(account.selection(name, login: line.account.account).map { .resume($0) })
-                }
-                .disabled(!line.usable)
+                .controlSize(.small)
             }
-            .controlSize(.small)
         }
-        .opacity(line.usable ? 1 : 0.6)
     }
 
     /// What the pane's Mac answered, when it is something the label does not
@@ -296,59 +317,66 @@ struct PaneAccountCard: View {
     }
 }
 
-/// Which row's account card is open, and whether the pointer opened it (a
-/// hover card closes when the pointer has left both the label and the card)
-/// or a click, a tap or the menu did (it stays until dismissed).
-struct PaneAccountShown: Equatable {
-    let row: String
-    var hover = false
-}
+/// An account to choose in the card: the whole row lit under the hand and
+/// pressed as one, when it can take a turn.
+private struct AccountChoice<Content: View>: View {
+    let usable: Bool
+    let choose: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var hovered = false
 
-/// Where the pointer is, for a hover card: crossing from the label into the
-/// card passes over neither for a moment, so a close waits that moment.
-@MainActor final class PaneAccountPointer {
-    static let shared = PaneAccountPointer()
-    var onLabel = false
-    var inCard = false
-    /// The pointer's crossing from the label to the card's edge.
-    static let crossing: Duration = .milliseconds(250)
-}
-
-extension View {
-    /// The account label: the pointer arriving opens its card, a click or a
-    /// tap opens it to stay.
-    func paneAccountLabel(row: String, shown: Binding<PaneAccountShown?>) -> some View {
-        inkHover { inside in
-            PaneAccountPointer.shared.onLabel = inside
-            if inside {
-                if shown.wrappedValue?.row != row { shown.wrappedValue = .init(row: row, hover: true) }
-            } else {
-                Self.closeHoverCard(row: row, shown: shown)
-            }
-        }
-        .highPriorityGesture(TapGesture().onEnded { shown.wrappedValue = .init(row: row) })
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { shown.wrappedValue = .init(row: row) }
-    }
-
-    /// The card, hung from the row.
-    func paneAccountCard(row: String, shown: Binding<PaneAccountShown?>, @ViewBuilder card: @escaping () -> some View) -> some View {
-        inkPopover(isPresented: Binding(get: { shown.wrappedValue?.row == row }, set: { open in
-            if !open, shown.wrappedValue?.row == row { shown.wrappedValue = nil }
-        }), attachment: .arrow()) {
-            card().inkHover { inside in
-                PaneAccountPointer.shared.inCard = inside
-                if !inside { Self.closeHoverCard(row: row, shown: shown) }
-            }
+    var body: some View {
+        let rows = VStack(alignment: .leading, spacing: .inkGap) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.inkGap)
+            .background(usable && hovered ? Color.inkRowHover : .clear, in: RoundedRectangle(cornerRadius: .inkGap))
+            .contentShape(Rectangle())
+        if usable {
+            Button(action: choose) { rows }
+                .buttonStyle(.plain)
+                .inkHover { hovered = $0 }
+        } else {
+            rows
         }
     }
+}
 
-    @MainActor private static func closeHoverCard(row: String, shown: Binding<PaneAccountShown?>) {
-        guard shown.wrappedValue == .init(row: row, hover: true) else { return }
+/// Which row's account card is open, for every label at once: one is open
+/// at a time, opened by the pointer (it closes when the pointer has left
+/// both the label and the card) or by a click, a tap or the row's menu (it
+/// stays until dismissed). Held here, not in the sidebar's state, so opening
+/// one redraws the labels and not the whole tree.
+@MainActor final class PaneAccountCards: ObservableObject {
+    static let shared = PaneAccountCards()
+    struct Open: Equatable {
+        let row: String
+        var hover: Bool
+    }
+    @Published var open: Open?
+    private var onLabel = false
+    private var inCard = false
+    /// The pointer's crossing from the label to the card's edge, over neither.
+    private static let crossing: Duration = .milliseconds(250)
+
+    func pointer(onLabel inside: Bool, row: String) {
+        onLabel = inside
+        if inside {
+            if open?.row != row { open = .init(row: row, hover: true) }
+        } else {
+            closeHover(row)
+        }
+    }
+
+    func pointer(inCard inside: Bool, row: String) {
+        inCard = inside
+        if !inside { closeHover(row) }
+    }
+
+    private func closeHover(_ row: String) {
+        guard open == .init(row: row, hover: true) else { return }
         Task { @MainActor in
-            try? await Task.sleep(for: PaneAccountPointer.crossing)
-            let pointer = PaneAccountPointer.shared
-            if !pointer.onLabel, !pointer.inCard, shown.wrappedValue == .init(row: row, hover: true) { shown.wrappedValue = nil }
+            try? await Task.sleep(for: Self.crossing)
+            if !onLabel, !inCard, open == .init(row: row, hover: true) { open = nil }
         }
     }
 }

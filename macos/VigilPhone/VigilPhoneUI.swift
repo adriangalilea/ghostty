@@ -373,7 +373,6 @@ struct TreeNodeView: View {
 
     /// The pane's watches, over the tree (its long press).
     @State private var showingWatches = false
-    @State private var accountShown: PaneAccountShown?
     @State private var copyDetails: PhoneCopyDetails?
     @ObservedObject private var watches = VigilPhoneWatches.shared.marks
     private var foldable: Bool { !node.children.isEmpty }
@@ -385,6 +384,18 @@ struct TreeNodeView: View {
         return PaneAccount(row: node.id, profile: profile, agent: glance.agent, key: .init(mac: pane.host.id, agent: glance.agent),
                            menu: glance.resumeMenu, conversation: glance.reference?.id, resume: glance.resume,
                            block: glance.accountBlock, busy: node.state == .working)
+    }
+
+    /// The pane's account label, its card hung from it.
+    @ViewBuilder private var accountLabel: some View {
+        if let account = paneAccount, let pane = node.pane {
+            PaneAccountLabel(account: account, read: readAccounts(account.key)) {
+                PaneAccountCard(account: account, read: readAccounts(account.key),
+                                request: { try await model.restart(pane, request: Restart($0)) },
+                                openPane: { PaneAccountCards.shared.open = nil; model.opening = pane })
+            }
+            .font(.caption)
+        }
     }
 
     private func readAccounts(_ key: VigilAccountFacts.Key) -> VigilAccountFacts.Ask {
@@ -426,7 +437,7 @@ struct TreeNodeView: View {
             if let glance = node.glance {
                 // An agent pane's meaning is its own row, its state's glyph
                 // where a face would be.
-                GlanceRow(node: node, glance: glance, account: paneAccount.map { ($0, readAccounts($0.key)) }, accountShown: $accountShown) { marks }
+                GlanceRow(node: node, glance: glance, accountLabel: { accountLabel }) { marks }
             } else {
                 face.frame(width: Self.tree.face)
                 VStack(alignment: .leading, spacing: 0) {
@@ -490,13 +501,6 @@ struct TreeNodeView: View {
                 content.onTapGesture { if foldable { toggle() } }
             }
         }
-        .paneAccountCard(row: node.id, shown: $accountShown) {
-            if let account = paneAccount, let pane = node.pane {
-                PaneAccountCard(account: account, read: readAccounts(account.key),
-                                request: { try await model.restart(pane, request: Restart($0)) },
-                                openPane: { accountShown = nil; model.opening = pane })
-            }
-        }
         .contextMenu { menuItems }
         .sheet(item: $copyDetails) { $0 }
         .sheet(isPresented: $showingWatches) {
@@ -506,7 +510,7 @@ struct TreeNodeView: View {
 
     @ViewBuilder private var menuItems: some View {
         if paneAccount != nil {
-            Button { accountShown = .init(row: node.id) } label: { Label("Account…", systemImage: "person.crop.circle") }
+            Button { PaneAccountCards.shared.open = .init(row: node.id, hover: false) } label: { Label("Account…", systemImage: "person.crop.circle") }
         }
         if let ref = node.glance?.reference, let host = model.host(of: node) {
             Button { copyDetails = PhoneCopyDetails(conversation: ref, host: host) } label: {
@@ -842,12 +846,11 @@ struct ConflictDetail: View {
 /// its context, and how long ago it said them; what it runs in the
 /// background, counted. Each line only when the
 /// glance has it; the state's words otherwise, never a blank row.
-struct GlanceRow<Marks: View>: View {
+struct GlanceRow<AccountLabel: View, Marks: View>: View {
     let node: VigilPhone.Node
     let glance: PaneGlance
-    /// Its agent's account and how its Mac's accounts are read, where one runs.
-    let account: (PaneAccount, VigilAccountFacts.Ask)?
-    @Binding var accountShown: PaneAccountShown?
+    /// Its agent's account label, with its card, where one runs.
+    @ViewBuilder let accountLabel: () -> AccountLabel
     @ViewBuilder let marks: () -> Marks
 
     private var state: AgentState { node.state ?? .idle }
@@ -866,10 +869,7 @@ struct GlanceRow<Marks: View>: View {
                     Text(e).font(.subheadline)
                 }
                 Text(node.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                if let (account, read) = account {
-                    PaneAccountLabel(account: account, read: read).font(.caption)
-                        .paneAccountLabel(row: node.id, shown: $accountShown)
-                }
+                accountLabel()
                 Image(systemName: "bubble.left.and.text.bubble.right")
                     .font(.caption2)
                     .foregroundStyle(.secondary)

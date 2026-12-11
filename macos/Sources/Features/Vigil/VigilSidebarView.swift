@@ -23,7 +23,6 @@ struct VigilSidebarView: View {
     /// ending, a conflict, who looks, a pin) is sized from the
     /// row's text, by the one rule the phone's rows use (`PaneMarkSizes`).
     private var marks: PaneMarkSizes { PaneMarkSizes(text: 11 * scale) }
-    @State private var accountShown: PaneAccountShown?
     @State private var hovered: String?
     /// The row whose fold control (its thread line open, its count folded)
     /// is under the pointer. While one is, no row wears the hover: a press
@@ -931,11 +930,6 @@ struct VigilSidebarView: View {
         .background(reportHit(id: tab.id, kind: .tab(session: session, anchor: tab.anchor)))
         .contentShape(Rectangle())
         .id(tab.id)
-        .paneAccountCard(row: tab.id, shown: $accountShown) {
-            if tab.panes.count == 1, let pane = tab.panes.first {
-                accountCard(pane, home: .init(row: session), row: tab.id)
-            }
-        }
         .onDrag {
             if let anchor = tab.anchor {
                 model.beginDrag(.tab(session: session, anchor: anchor))
@@ -945,7 +939,9 @@ struct VigilSidebarView: View {
         .contextMenu {
             let home = VigilWorkspaces.RowHome(row: session)
             menu {
-                if tab.panes.count == 1, let pane = tab.panes.first {
+                // Its label stands on the tab's row only while it is folded;
+                // unfolded, the pane's own row carries it.
+                if collapsed, tab.panes.count == 1, let pane = tab.panes.first {
                     accountItem(pane, home: home, row: tab.id)
                 }
                 if let anchor = tab.anchor.map(home.there) {
@@ -1159,9 +1155,6 @@ struct VigilSidebarView: View {
             kind: .pane(session: session, tabAnchor: tab.anchor, paneId: pane.navigationId)))
         .contentShape(Rectangle())
         .id(id)
-        .paneAccountCard(row: id, shown: $accountShown) {
-            accountCard(pane, home: .init(row: session), row: id)
-        }
         .onDrag {
             if let paneId = pane.paneId {
                 model.beginDrag(.pane(session: session, paneId: paneId, isDock: pane.isDock))
@@ -1345,28 +1338,24 @@ struct VigilSidebarView: View {
                            block: pane.accountBlock, busy: pane.state == .working)
     }
 
+    /// The pane's account label, its card hung from it.
     @ViewBuilder private func accountLabel(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
         if let account = paneAccount(pane, home: home, row: row) {
-            PaneAccountLabel(account: account, read: accountsAsk(account.key))
-                .font(.system(size: 9 * scale))
-                .paneAccountLabel(row: row, shown: $accountShown)
-        }
-    }
-
-    @ViewBuilder private func accountCard(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
-        if let account = paneAccount(pane, home: home, row: row) {
             let there = pane.paneId ?? home.there(pane.id)
-            PaneAccountCard(account: account, read: accountsAsk(account.key),
-                            request: { try await VigilWorkspaces.shared.restartAgent(pane: there, device: home.device, request: Restart($0)) },
-                            openPane: { accountShown = nil; visitPane(pane) })
+            PaneAccountLabel(account: account, read: accountsAsk(account.key)) {
+                PaneAccountCard(account: account, read: accountsAsk(account.key),
+                                request: { try await VigilWorkspaces.shared.restartAgent(pane: there, device: home.device, request: Restart($0)) },
+                                openPane: { PaneAccountCards.shared.open = nil; visitPane(pane) })
+            }
+            .font(.system(size: 9 * scale))
         }
     }
 
     /// The menu's way to the card, for the keyboard and for anyone who
-    /// right-clicks first.
+    /// right-clicks first: it opens the card on the label of `row`.
     @ViewBuilder private func accountItem(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
         if paneAccount(pane, home: home, row: row) != nil {
-            Button { accountShown = .init(row: row) } label: { Label("Account…", systemImage: "person.crop.circle") }
+            Button { PaneAccountCards.shared.open = .init(row: row, hover: false) } label: { Label("Account…", systemImage: "person.crop.circle") }
             Divider()
         }
     }

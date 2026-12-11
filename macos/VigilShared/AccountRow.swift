@@ -20,6 +20,9 @@ struct AccountRow: View {
     let now: Date
     let cached: Bool
     var showsIdentity = true
+    /// One of several to choose from: its login's email and check time are
+    /// left to the pane's own account above it.
+    var compact = false
     @InkMetrics private var metrics
 
     private var stale: Bool {
@@ -45,11 +48,13 @@ struct AccountRow: View {
                 }
             }
             // Whose login it is, so the name is never taken for the account.
-            if let email = account.email { Text(email).inkText(.caption) }
-            if let checked = account.login.checkedAt {
-                Text("Login checked \(Self.age(checked, now: now))\(stale ? " · cached" : "")").inkText(.caption)
-            } else {
-                Text("Login check time unknown").inkText(.caption)
+            if !compact {
+                if let email = account.email { Text(email).inkText(.caption) }
+                if let checked = account.login.checkedAt {
+                    Text("Login checked \(Self.age(checked, now: now))\(stale ? " · cached" : "")").inkText(.caption)
+                } else {
+                    Text("Login check time unknown").inkText(.caption)
+                }
             }
             if let detail = account.login.detail { Text(detail).inkText(.caption) }
             if account.login.state != .ready, let fix = account.login.fix {
@@ -128,7 +133,8 @@ struct AccountRow: View {
             lines.append("\(gate.model) closed\(back)")
         }
         if let resets = account.resets, resets.held > 0 {
-            lines.append("\(resets.held) usage reset\(resets.held == 1 ? "" : "s") held, \(resets.applicable) usable now")
+            let usable = resets.applicable.map { ", \($0) usable now" } ?? ""
+            lines.append("\(resets.held) usage reset\(resets.held == 1 ? "" : "s") held\(usable)")
         }
         return lines
     }
