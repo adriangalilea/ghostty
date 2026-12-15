@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import Face
 import Ink
 import MachineStateViews
 import MachineStates

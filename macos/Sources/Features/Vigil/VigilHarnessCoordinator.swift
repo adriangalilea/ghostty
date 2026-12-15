@@ -1,6 +1,5 @@
 #if os(macOS)
 import AppKit
-import AskKit
 import Foundation
 import VigilHarness
 import VigilWire
