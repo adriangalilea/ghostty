@@ -716,7 +716,6 @@ struct VigilSidebarView: View {
                     if let tab = row.soleTab {
                         ForEach(tab.panes) { pane in
                             paneRow(pane, session: row.id, tab: tab, level: 1)
-                            if let goal = pane.goal { PaneGoalRow(goal: goal).padding(rowInsets(level: 1)) }
                             subagentRows(pane, level: 1)
                             asideRow(pane, session: row.id, tab: tab, level: 1)
                         }
@@ -727,7 +726,6 @@ struct VigilSidebarView: View {
                                 foldable(tab.id, level: 1, fold: { model.collapsedTabs.insert(tab.id) }) {
                                     ForEach(tab.panes) { pane in
                                         paneRow(pane, session: row.id, tab: tab, level: 2)
-                                        if let goal = pane.goal { PaneGoalRow(goal: goal).padding(rowInsets(level: 2)) }
                                         subagentRows(pane, level: 2)
                                         asideRow(pane, session: row.id, tab: tab, level: 2)
                                     }
@@ -1358,6 +1356,16 @@ struct VigilSidebarView: View {
     @ViewBuilder private func accountItem(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
         if paneAccount(pane, home: home, row: row) != nil {
             Button { PaneAccountCards.shared.open = .init(row: row, hover: false) } label: { Label("Account…", systemImage: "person.crop.circle") }
+            Divider()
+        }
+        if let goal = pane.goal {
+            let shown = PaneGoalRow(goal: goal)
+            Menu {
+                Text(verbatim: goal.objective)
+                Text(verbatim: shown.usage)
+                Divider()
+                Button("Copy Goal") { VigilPasteboard.copy(goal.objective) }
+            } label: { Label("Goal · \(shown.status)", systemImage: "target") }
             Divider()
         }
     }
