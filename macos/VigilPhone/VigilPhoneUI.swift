@@ -728,7 +728,8 @@ private struct PhonePaneProblems: View {
             let glance = leaf.glance ?? leaf.restartRecovery
             let writers = glance.flatMap { g in g.conversation.flatMap { model.writerProblems[ConversationRef(agent: g.agent, id: $0)] } }
             let subject = PaneProblemItem.Subject(key: host.id + "/" + id, title: leaf.title, face: leaf.face,
-                                                  state: leaf.state, conversation: glance?.reference, note: glance?.restart)
+                                                  state: leaf.state, conversation: glance?.reference, note: glance?.restart,
+                                                  menu: glance?.resumeMenu, account: glance?.account, status: glance?.resume)
             let visit: (() -> Void)? = onScreen ? nil : { open(ref) }
             var items = (leaf.liveProblems + [writers, leaf.continuation?.problem].compactMap { $0 }).map { issue in
                 PaneProblemItem(subject: subject, problem: issue, visit: visit,

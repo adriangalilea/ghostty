@@ -1642,7 +1642,8 @@ struct VigilSidebarView: View {
         guard !pane.problems.isEmpty || writers != nil || pane.ended != nil || pane.conflict != nil else { return [] }
         let subject = PaneProblemItem.Subject(key: pane.id, title: pane.title,
             face: .of(emoji: pane.emoji, program: pane.parking?.harness ?? pane.program), state: pane.state,
-            conversation: pane.conversationRef, note: pane.restart)
+            conversation: pane.liveConversation ?? pane.conversationRef, note: pane.restart,
+            menu: pane.resumeMenu, account: pane.account, status: pane.resume)
         let onScreen = !folded && TerminalController.all.contains { controller in
             controller.window?.isVisible == true && VigilBars.shared.panesOnScreen(in: controller).contains(pane.id)
         }

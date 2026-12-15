@@ -41,6 +41,15 @@ struct PaneProblemItem: Identifiable {
         let state: AgentState?
         let conversation: ConversationRef?
         let note: Restart.Note?
+        var menu: PaneGlance.ResumeMenu?
+        var account: String?
+        var status: Restart.Status?
+
+        var selection: Restart.Selection? {
+            guard let menu, let account, let conversation else { return nil }
+            return .init(instance: menu.instance, revision: menu.revision, conversation: conversation.id,
+                         account: account, over: menu.scheduled)
+        }
     }
     let subject: Subject
     let problem: ConversationProblem
@@ -51,7 +60,7 @@ struct PaneProblemItem: Identifiable {
     var ended: PaneEnd?
     var writers: PaneConflict.Writers?
     var id: String { subject.key + "/" + problem.kind.rawValue }
-    var operationID: String { id + "/" + (subject.conversation?.key ?? "") + "/" + (problem.relayRetry?.uuidString ?? "") }
+    var operationID: String { id + "/" + (subject.conversation?.key ?? "") + "/" + (subject.menu?.revision.uuidString ?? "") }
 }
 
 /// A row and its folded ancestor can present the same request. Keep its
@@ -63,6 +72,8 @@ struct PaneProblemItem: Identifiable {
         var note: Restart.Note?
         var status: Attention.Notice.Feedback
         var sending = true
+        var confirm: Restart.Intent?
+        var preview: String?
     }
     private var receipts: [String: Receipt] = [:]
 
@@ -79,7 +90,13 @@ struct PaneProblemItem: Identifiable {
         Task {
             do {
                 let answer = try await request(intent)
-                r.status = [.relayUpdated, .cancelled].contains(answer.outcome) ? .succeeded(answer.said) : .failed(answer.said)
+                r.confirm = Restart(intent).confirmingDrop(answer)
+                if r.confirm != nil {
+                    r.status = .waiting(answer.said)
+                    r.preview = answer.draft
+                } else {
+                    r.status = answer.outcome == .refused ? .failed(answer.said) : .succeeded(answer.said)
+                }
             } catch {
                 r.status = .failed(error.localizedDescription)
             }
@@ -97,8 +114,6 @@ struct PaneProblemsMark: View {
     let sizes: PaneMarkSizes
     @State private var showing = false
     @State private var selected: String?
-    @State private var copied: String?
-    @State private var manualRestart: String?
     private let feedback = PaneRestartFeedback.shared
 
     private var tone: Color {
@@ -135,7 +150,12 @@ struct PaneProblemsMark: View {
                 }
             }
             .onChange(of: showing) { _, open in
-                if !open { selected = nil; copied = nil; manualRestart = nil }
+                if !open {
+                    selected = nil
+                    for item in items where feedback.receipt(item)?.confirm != nil {
+                        feedback.forget(item.operationID)
+                    }
+                }
             }
             .onChange(of: items.map(\.operationID)) { old, new in
                 for key in Set(old).subtracting(new) { feedback.forget(key) }
@@ -147,14 +167,12 @@ struct PaneProblemsMark: View {
         let title = folded && item.problem.kind == .receiver ? "\(items.count) panes can’t receive messages" : item.problem.title
         let showReceipt = [.restartFailed, .restarting].contains(item.problem.kind)
         let detail = showReceipt ? item.problem.says : folded ? "Choose a pane to resume its conversation." : item.subject.title
-        let manual = manualRestart == item.operationID
         let offered = folded
             ? Offered(group: ("Choose pane", items.map { target in NoticeAct(target.subject.title, id: target.id) { selected = target.id } }))
             : actions(item)
         let panel = Attention.Card(
             Attention.Notice(
-                manual ? "Restart Claude manually" : title,
-                detail: manual ? "Finish the turn and background work, save drafts, then quit Claude and resume it from its original project and account." : detail,
+                title, detail: detail,
                 tone: item.writers == .both || item.problem.kind == .twoLive ? .bad : .warn, unread: false,
                 actions: offered.acts.map(\.action),
                 group: offered.group.map { Attention.Notice.Group($0.0, $0.1.map(\.action)) },
@@ -176,14 +194,19 @@ struct PaneProblemsMark: View {
         return panel.content {
             VStack(alignment: .leading, spacing: .inkGap) {
                 Text(item.problem.says).inkText(.body)
-                ForEach(item.problem.fix, id: \.self) { Text($0).inkText(.detail) }
+                if let preview = feedback.receipt(item)?.preview {
+                    Text(preview).inkText(.body).textSelection(.enabled).lineLimit(5)
+                }
+                if !item.problem.canRestart || item.subject.selection == nil {
+                    ForEach(item.problem.fix, id: \.self) { Text($0).inkText(.detail) }
+                }
             }
         }
     }
 
     private var grouped: Bool {
-        guard items.count > 1, let first = items.first, first.problem.needsManualResume else { return false }
-        return items.allSatisfy { $0.problem.kind == first.problem.kind && $0.problem.needsManualResume && $0.subject.note == nil }
+        guard items.count > 1, let first = items.first, first.problem.canRestart else { return false }
+        return items.allSatisfy { $0.problem.kind == first.problem.kind && $0.problem.canRestart && $0.subject.note == nil }
     }
 
     /// What a problem's notice offers: its own actions, a group of choices,
@@ -202,38 +225,36 @@ struct PaneProblemsMark: View {
         } else if let visit = item.visit {
             alongside.append(NoticeAct(items.count > 1 ? "Open " + item.subject.title : "Open pane", symbol: "arrow.up.forward") { showing = false; visit() })
         }
+        if let r = feedback.receipt(item), r.sending {
+            return Offered(feedback: (r.status, alongside))
+        }
+        if item.problem.canRestart, let status = item.subject.status, !status.phase.over {
+            if status.phase.cancellable {
+                let cancel = NoticeAct("Cancel restart") { feedback.perform(.cancel(status.ticket), for: item, progress: "Cancelling…") }
+                return Offered(feedback: (.waiting("Restarting as \(status.account) after this turn and background work finish."), [cancel] + alongside))
+            }
+            return Offered(feedback: (.working(status.phase.words), alongside))
+        }
         if let r = feedback.receipt(item) {
-            let done = r.sending ? [] : [NoticeAct("Done") { feedback.forget(item.operationID) }]
-            return Offered(feedback: (r.status, done + alongside))
+            var actions = [NoticeAct]()
+            if let confirmed = r.confirm {
+                actions.append(NoticeAct("Restart and drop the draft") {
+                    feedback.perform(confirmed, for: item, progress: "Restarting…")
+                })
+            }
+            actions.append(NoticeAct(r.confirm == nil ? "Done" : "Cancel") { feedback.forget(item.operationID) })
+            return Offered(feedback: (r.status, actions + alongside))
         }
-        if let note = item.subject.note, item.problem.needsManualResume || item.problem.kind == .restartScheduled {
-            switch note.state {
-            case .armed:
-                let cancel = if let id = note.scheduleID, item.requestRestart != nil {
-                    [NoticeAct("Cancel restart") { feedback.perform(.cancel(id), for: item, progress: "Cancelling restart…") }]
-                } else { [NoticeAct]() }
-                return Offered(feedback: (.waiting(note.said), cancel + alongside))
-            case .ending: return Offered(feedback: (.working(note.said), alongside))
-            case .notRun, .ran: break
+        if item.problem.canRestart, let choice = item.subject.selection, item.requestRestart != nil {
+            var actions = [NoticeAct("Restart") {
+                feedback.perform(.resume(choice), for: item, progress: "Requesting restart…")
+            }]
+            if item.subject.state != .idle && item.subject.state != .done {
+                actions.append(NoticeAct("Restart now") {
+                    feedback.perform(.resumeNow(choice), for: item, progress: "Restarting…")
+                })
             }
-        }
-        if item.problem.kind == .outdated, manualRestart != item.operationID {
-            if let id = item.problem.relayRetry, item.requestRestart != nil {
-                return Offered(acts: [NoticeAct("Restart relay") {
-                    feedback.perform(.relay(id), for: item, progress: "Restarting relay…")
-                }] + alongside)
-            }
-            return Offered(acts: [NoticeAct("How to restart…") { manualRestart = item.operationID }] + alongside)
-        }
-        if item.problem.needsManualResume, let command = item.subject.conversation?.manualResumeCommand {
-            if copied == item.operationID {
-                return Offered(feedback: (.succeeded("Command copied. After quitting, run it in the original project folder with the same account."), alongside))
-            }
-            let copy = NoticeAct("Copy resume command", symbol: "doc.on.doc") {
-                VigilPasteboard.copy(command)
-                copied = item.operationID
-            }
-            return Offered(acts: [copy] + alongside)
+            return Offered(acts: actions + alongside)
         }
         return Offered(acts: alongside)
     }

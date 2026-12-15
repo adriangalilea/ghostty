@@ -231,7 +231,7 @@ struct PaneAccountCard: View {
     let openPane: (() -> Void)?
     @ObservedObject private var store = VigilAccountFacts.shared
     /// The last command sent from this card and what came of it.
-    @State private var sent: (kind: String, answer: Restart.Answer?)?
+    @State private var sent: (request: Restart, answer: Restart.Answer?)?
     /// The account a "now" waits to be confirmed for: it ends the turn.
     @State private var confirming: String?
 
@@ -357,17 +357,13 @@ struct PaneAccountCard: View {
         }
     }
 
-    /// What the pane's Mac answered, when it is something the label does not
-    /// already show: a refusal, or the line to run by hand.
     @ViewBuilder private var answerLine: some View {
         if let answer = sent?.answer {
-            if let command = answer.manualCommand {
+            if let confirmed = sent?.request.confirmingDrop(answer) {
                 Text(answer.said).inkText(.caption)
-                HStack {
-                    Text(command).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(2)
-                    Spacer()
-                    Button("Copy") { VigilPasteboard.copy(command) }.controlSize(.small)
-                }
+                if let preview = answer.draft { Text(preview).textSelection(.enabled).lineLimit(5) }
+                Button("Restart and drop the draft", role: .destructive) { send(confirmed) }
+                Button("Cancel") { sent = nil }
             } else if answer.outcome == .refused {
                 Text("Not done: " + answer.said).inkText(.caption).foregroundStyle(InkTone.bad.color)
             }
@@ -381,15 +377,15 @@ struct PaneAccountCard: View {
         let asked = Restart(intent)
         // One press is one request: a second while the first is unanswered
         // would come back refused in its place.
-        if let sent, sent.answer == nil, sent.kind == asked.kind { return }
+        if let sent, sent.answer == nil, sent.request.kind == asked.kind { return }
         confirming = nil
-        sent = (asked.kind, nil)
+        sent = (asked, nil)
         resumeLog.info("resume asked", ["row": account.row, "intent": asked.kind, "account": asked.account ?? ""])
         Task { @MainActor in
             let answer: Restart.Answer
             do { answer = try await request(intent) } catch { answer = .init(.refused, error.localizedDescription) }
             resumeLog.info("resume answered", ["row": account.row, "intent": asked.kind, "outcome": answer.outcome.rawValue, "said": answer.said])
-            sent = (asked.kind, answer)
+            sent = (asked, answer)
         }
     }
 }

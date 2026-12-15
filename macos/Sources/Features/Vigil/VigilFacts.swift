@@ -306,7 +306,7 @@ final class VigilFacts: @unchecked Sendable {
             ["phase", "ticket", "instance", "conversation", "said"].map { parking[$0] as? String ?? "" }
         } ?? []
         return parked + [receiver?["status"] ?? "", receiver?["reason"] ?? ""]
-            + ["agent", "conversation", "name", "relayRetry"].map { object[$0] as? String ?? "" }
+            + ["agent", "conversation", "name"].map { object[$0] as? String ?? "" }
             + [object["refused"] == nil ? "" : "refused", object["outdated"] == nil ? "" : "outdated", background ?? ""]
     }
 
