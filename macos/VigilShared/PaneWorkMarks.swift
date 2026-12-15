@@ -60,6 +60,11 @@ struct PaneProblemItem: Identifiable {
     var ended: PaneEnd?
     var writers: PaneConflict.Writers?
     var id: String { subject.key + "/" + problem.kind.rawValue }
+    var restartMessage: String? {
+        guard problem.canRestart, let status = subject.status, status.conversation == subject.conversation?.id,
+              !status.phase.over || status.phase.needsPerson else { return nil }
+        return status.said ?? status.phase.words
+    }
     var operationID: String { id + "/" + (subject.conversation?.key ?? "") + "/" + (subject.menu?.revision.uuidString ?? "") }
 }
 
@@ -70,6 +75,7 @@ struct PaneProblemItem: Identifiable {
     struct Receipt {
         let id = UUID()
         var note: Restart.Note?
+        let previousTicket: UUID?
         var status: Attention.Notice.Feedback
         var sending = true
         var confirm: Restart.Intent?
@@ -78,18 +84,24 @@ struct PaneProblemItem: Identifiable {
     private var receipts: [String: Receipt] = [:]
 
     func receipt(_ item: PaneProblemItem) -> Receipt? {
-        guard let r = receipts[item.operationID], r.sending || r.note == item.subject.note else { return nil }
+        // The published ticket may already have ended by the time the
+        // request returns. Its phase supersedes even an in-flight reply.
+        guard let r = receipts[item.operationID], r.previousTicket == item.subject.status?.ticket,
+              r.sending || r.note == item.subject.note else { return nil }
         return r
     }
 
     func perform(_ intent: Restart.Intent, for item: PaneProblemItem, progress: String) {
         guard let request = item.requestRestart, receipt(item)?.sending != true else { return }
         let key = item.operationID
-        var r = Receipt(note: item.subject.note, status: .working(progress))
+        var r = Receipt(note: item.subject.note, previousTicket: item.subject.status?.ticket, status: .working(progress))
         receipts[key] = r
         Task {
             do {
                 let answer = try await request(intent)
+                // A scheduled reply only acknowledges the press. The new
+                // ticket replaces this pending indication on publication.
+                if answer.scheduleID != nil { return }
                 r.confirm = Restart(intent).confirmingDrop(answer)
                 if r.confirm != nil {
                     r.status = .waiting(answer.said)
@@ -181,7 +193,7 @@ struct PaneProblemsMark: View {
         if folded {
             return panel.affected(items.map { other in
                 Attention.Card.Affected(other.subject.title, id: other.operationID,
-                    status: feedback.receipt(other)?.status.text ?? other.subject.note?.said ?? other.subject.state?.rawValue.capitalized ?? "Unknown") {
+                    status: feedback.receipt(other)?.status.text ?? other.restartMessage ?? other.subject.note?.said ?? other.subject.state?.rawValue.capitalized ?? "Unknown") {
                     switch other.subject.face {
                     case .emoji(let emoji): Text(emoji)
                     case .agent(let agent): PaneAgentMark(agent: agent, size: 15)
@@ -248,8 +260,9 @@ struct PaneProblemsMark: View {
             actions.append(NoticeAct(r.confirm == nil ? "Done" : "Cancel") { feedback.forget(item.operationID) })
             return Offered(feedback: (r.status, actions + alongside))
         }
+        let failure = item.subject.status?.phase.needsPerson == true ? item.restartMessage : nil
         if item.problem.canRestart, let choice = item.subject.selection, item.requestRestart != nil {
-            var actions = [NoticeAct("Restart") {
+            var actions = [NoticeAct(failure == nil ? "Restart" : "Try again") {
                 feedback.perform(.resume(choice), for: item, progress: "Requesting restart…")
             }]
             if item.subject.state != .idle && item.subject.state != .done {
@@ -257,8 +270,9 @@ struct PaneProblemsMark: View {
                     feedback.perform(.resumeNow(choice), for: item, progress: "Restarting…")
                 })
             }
-            return Offered(acts: actions + alongside)
+            alongside = actions + alongside
         }
+        if let failure { return Offered(feedback: (.failed(failure), alongside)) }
         return Offered(acts: alongside)
     }
 }
