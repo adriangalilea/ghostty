@@ -231,7 +231,10 @@ struct PaneProblemsMark: View {
         if item.problem.canRestart, let status = item.subject.status, !status.phase.over {
             if status.phase.cancellable {
                 let cancel = NoticeAct("Cancel restart") { feedback.perform(.cancel(status.ticket), for: item, progress: "Cancelling…") }
-                return Offered(feedback: (.waiting("Restarting as \(status.account) after this turn and background work finish."), [cancel] + alongside))
+                let message = status.account == item.subject.account
+                    ? "Restarts after this turn and background work finish."
+                    : "Restarts as \(status.account) after this turn and background work finish."
+                return Offered(feedback: (.waiting(message), [cancel] + alongside))
             }
             return Offered(feedback: (.working(status.phase.words), alongside))
         }
