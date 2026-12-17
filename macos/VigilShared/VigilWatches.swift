@@ -316,7 +316,7 @@ private struct VigilWatchControls: View {
                     if let seen = incident.acknowledged {
                         Text("Acknowledged \(Date(timeIntervalSince1970: seen).formatted())").foregroundStyle(.secondary)
                     } else {
-                        Button("Acknowledge") { perform(.acknowledge, incident.id) }
+                        Button(incident.kind == .unbound && record.resumable == true ? "Retire without re-arming" : "Acknowledge") { perform(.acknowledge, incident.id) }
                     }
                 }
             }
@@ -468,13 +468,21 @@ private struct WatchContinuation: View {
 
     var body: some View {
         VStack(alignment: .leading) {
-            Text("Continue future work").font(.headline)
+            let legacy = item.record.incidents?.contains { $0.kind == .unbound } == true
+            Text(legacy ? "Re-arm with an owner" : "Continue future work").font(.headline)
+            if let current = item.record.rearmOwner {
+                Text("\(current.member) · \(current.pane) · \(current.conversation)")
+                Text("New 24-hour limit · \(item.record.feed ? "up to 1,440 starts" : "one run"). Only the displayed owner receives any agent copy. The human copy stays unchanged.")
+                Button("Re-arm") { ask(.resume, owner: current, pane: current.pane) }
+            } else if legacy {
+                Text("No active owner in the original pane. Choose an agent to review.")
+            }
             TextField("Owner pane ID or @role", text: $target)
                 .onChange(of: target) { _, _ in review = nil }
             if let review {
                 Text("\(review.address.member) · \(review.address.pane) · \(review.address.conversation)")
                 Text(review.text).textSelection(.enabled)
-                Button("Approve new feed") { ask(.resume, owner: review.address) }
+                Button(legacy ? "Re-arm" : "Approve new feed") { ask(.resume, owner: review.address) }
             } else {
                 Button("Review continuation") { ask(.reviewRun) }.disabled(target.isEmpty)
             }
@@ -484,9 +492,9 @@ private struct WatchContinuation: View {
         .disabled(pending)
     }
 
-    private func ask(_ kind: WatchAction.Kind, owner: WatchAddress? = nil) {
+    private func ask(_ kind: WatchAction.Kind, owner: WatchAddress? = nil, pane: String? = nil) {
         guard let revision = item.record.revision else { return }
-        let action = WatchAction(kind, watch: item.record.id, revision: revision, target: target, expected: owner)
+        let action = WatchAction(kind, watch: item.record.id, revision: revision, target: pane ?? target, expected: owner)
         pending = true
         errorText = nil
         Task {
