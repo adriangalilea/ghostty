@@ -18,6 +18,9 @@ import VigilWire
 struct VigilWatchHost {
     /// This Mac's tether root: another Mac's watch says its Mac.
     var here: String?
+    var online: Set<String>
+    var lastSeen: [String: Date]
+    var act: @MainActor (String, WatchAction) async throws -> Data
     /// A Mac's name by its root.
     var mac: @MainActor (_ root: String) -> String
     /// A pane of the Mac `root`, as its rows name it.
@@ -48,18 +51,11 @@ enum VigilWatchList {
         items([root: boards[root] ?? [:]]).filter { $0.record.panes.contains(pane) || $0.record.armedIn == pane }
     }
 
-    /// Under four headings: what keeps a watch from its job comes first,
-    /// in the care tone; then what watches; then what vigil ended because
-    /// it could never fire again, each saying why (`WatchRecord.dead`);
-    /// then what else ended this week.
     static func sections(_ items: [VigilWatchItem]) -> [Attention.ListSection<VigilWatchItem>] {
-        let broken = items.filter(\.record.isBroken), live = items.filter { !$0.record.isBroken && $0.record.live }
-        let ended = items.filter { !$0.record.isBroken && !$0.record.live }
-        return [
-            Attention.ListSection("Broken", tone: .warn, broken),
-            Attention.ListSection("Watching", live),
-            Attention.ListSection("Dead: could never fire again", ended.filter { $0.record.dead != nil }),
-            Attention.ListSection("Ended this week", ended.filter { $0.record.dead == nil }),
+        [
+            Attention.ListSection("Needs attention", tone: .warn, items.filter(\.record.isBroken)),
+            Attention.ListSection("Running", items.filter { !$0.record.isBroken && $0.record.live }),
+            Attention.ListSection("History", items.filter { !$0.record.isBroken && !$0.record.live }),
         ].filter { !$0.items.isEmpty }
     }
 
@@ -153,6 +149,7 @@ struct VigilWatchRow: View {
             }
         }
         .opened {
+            VigilWatchControls(item: item, host: host)
             VigilWatchFacts(item: item, host: host)
         }
         .menu {
@@ -262,5 +259,82 @@ struct VigilWatchFacts: View {
             }
             return lines
         }
+    }
+}
+
+private struct VigilWatchControls: View {
+    let item: VigilWatchItem
+    let host: VigilWatchHost
+    @State private var pending = false
+    @State private var failure: String?
+    private var record: WatchRecord { item.record }
+    private var online: Bool { host.online.contains(item.root) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !online {
+                Text("Offline · last update \(host.lastSeen[item.root]?.formatted() ?? "unknown")")
+            }
+            ForEach(record.incidents ?? []) { incident in
+                HStack {
+                    Text(incident.reason)
+                    if let seen = incident.acknowledged {
+                        Text("Acknowledged \(Date(timeIntervalSince1970: seen).formatted())").foregroundStyle(.secondary)
+                    } else {
+                        Button("Acknowledge") { perform(.acknowledge, incident.id) }
+                    }
+                }
+            }
+            if record.live { Button("Stop watch", role: .destructive) { perform(.stop) } }
+            if pending { ProgressView() }
+            if let failure { Text(failure).foregroundStyle(InkTone.warn.color) }
+        }
+        .disabled(!online || pending || record.revision == nil)
+    }
+
+    private func perform(_ kind: WatchAction.Kind, _ id: String? = nil) {
+        guard let revision = record.revision else { return }
+        let action = WatchAction(kind, watch: record.id, revision: revision, item: id)
+        failure = nil
+        pending = true
+        Task {
+            defer { pending = false }
+            do { _ = try await host.act(item.root, action) }
+            catch { failure = String(describing: error) }
+        }
+    }
+}
+
+struct VigilWatchLink: View {
+    let incident: String
+    @State private var showing = false
+    @Environment(\.dismiss) private var dismiss
+    #if os(macOS)
+    @ObservedObject private var store = VigilWatchStore.shared
+    private var host: VigilWatchHost { store.host }
+    #else
+    @ObservedObject private var store = VigilPhoneWatches.shared
+    private var host: VigilWatchHost { store.host() }
+    #endif
+
+    var body: some View {
+        Button("Review watch", systemImage: "binoculars") { showing = true }
+            .sheet(isPresented: $showing) {
+                VStack(alignment: .leading) {
+                    HStack { Text("Watches").font(.headline); Spacer(); Button("Done") { showing = false } }
+                    ScrollView {
+                        if let item = VigilWatchList.items(store.boards).first(where: {
+                            $0.record.incidents?.contains(where: { $0.id == incident }) == true
+                        }) {
+                            VigilWatchControls(item: item, host: host)
+                            VigilWatchFacts(item: item, host: host)
+                        } else { Text("Record unavailable. Check the home Mac or its history.") }
+                    }
+                }
+                .padding()
+                #if os(macOS)
+                .frame(width: 540, height: 480)
+                #endif
+            }
     }
 }

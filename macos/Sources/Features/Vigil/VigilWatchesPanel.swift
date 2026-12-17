@@ -12,6 +12,8 @@ final class VigilWatchStore: ObservableObject {
     static let shared = VigilWatchStore()
 
     /// Each Mac's records by its tether root.
+    @Published private var online: Set<String> = []
+    private var lastSeen: [String: Date] = [:]
     @Published private(set) var boards: [String: [String: WatchRecord]] = [:]
     /// This Mac's tether root, said by the hub when this Mac's watches open.
     @Published private(set) var here: String?
@@ -49,6 +51,7 @@ final class VigilWatchStore: ObservableObject {
             task.cancel()
             following[key] = nil
         }
+        online.formIntersection(devices.union([here].compactMap { $0 }))
         boards = boards.filter { $0.key == here || devices.contains($0.key) }
         for device in devices { follow(device: device) }
         remark()
@@ -57,6 +60,7 @@ final class VigilWatchStore: ObservableObject {
     func hubGone() {
         for task in following.values { task.cancel() }
         following.removeAll()
+        online.removeAll()
     }
 
     /// A follow that ends while the hub stands is followed again at once
@@ -83,10 +87,13 @@ final class VigilWatchStore: ObservableObject {
                     guard let root, let changes = step.changes else { continue }
                     delivered = true
                     self?.apply(root, changes)
-                case .waiting: watchesLog.info("watches out of reach", ["device": String(key.prefix(10)), "why": step.reason ?? ""])
+                case .waiting:
+                    if let root { self?.online.remove(root) }
+                    watchesLog.info("watches out of reach", ["device": String(key.prefix(10)), "why": step.reason ?? ""])
                 }
             }
             guard let self, !Task.isCancelled else { return }
+            if let root { self.online.remove(root) }
             self.following[key] = nil
             watchesLog.warn("watches follow ended", ["device": String(key.prefix(10)), "next": delivered ? "followed again" : "waits for the hub"])
             if delivered { self.follow(device: device) }
@@ -94,6 +101,8 @@ final class VigilWatchStore: ObservableObject {
     }
 
     private func apply(_ root: String, _ changes: WatchRecord.Changes) {
+        lastSeen[root] = Date()
+        online.insert(root)
         let before = boards[root] ?? [:]
         let after = changes.applied(to: before)
         // A watch that became broken is said once, where it is read.
@@ -115,7 +124,13 @@ final class VigilWatchStore: ObservableObject {
     var host: VigilWatchHost {
         let here = here
         return VigilWatchHost(
-            here: here,
+            here: here, online: online, lastSeen: lastSeen,
+            act: { root, action in
+                try await Task.detached {
+                    let open = Open.watchAction(action)
+                    return try root == here ? Self.hub.here(open) : Self.hub.call(device: root, open)
+                }.value
+            },
             mac: { root in VigilRemote.shared.hosts.first { $0.device == root }?.name ?? "another Mac" },
             pane: { root, pane in VigilMessageStore.shared.panes["\(root)/\(pane)"]?.said ?? pane },
             open: { root, pane in VigilMessageStore.shared.open(root: root, pane: pane, in: VigilMessageStore.viewport) })

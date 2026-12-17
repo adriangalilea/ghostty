@@ -17,6 +17,8 @@ final class VigilPhoneWatches: ObservableObject {
     static let shared = VigilPhoneWatches()
 
     /// Each Mac's records by its tether root.
+    @Published private var online: Set<String> = []
+    private var lastSeen: [String: Date] = [:]
     @Published private(set) var boards: [String: [String: WatchRecord]] = [:]
     /// What the tree's rows draw of the boards, apart from them: a run's
     /// history moves `boards` and repaints the list, never the tree.
@@ -53,6 +55,7 @@ final class VigilPhoneWatches: ObservableObject {
             task.cancel()
             following[root] = nil
         }
+        online.formIntersection(roots)
         boards = boards.filter { roots.contains($0.key) }
         for root in roots { follow(root) }
         remark()
@@ -74,16 +77,20 @@ final class VigilPhoneWatches: ObservableObject {
                     guard let changes = step.changes else { continue }
                     self.apply(root, changes)
                 case .waiting:
+                    self.online.remove(root)
                     self.receipts.warn("watches", "watches out of reach", ["mac": self.macName(root), "why": step.reason ?? ""])
                 }
             }
             guard !Task.isCancelled, let self else { return }
             self.receipts.warn("watches", "watches follow ended", ["mac": self.macName(root)])
+            self.online.remove(root)
             self.following[root] = nil
         }
     }
 
     private func apply(_ root: String, _ changes: WatchRecord.Changes) {
+        lastSeen[root] = Date()
+        online.insert(root)
         let before = boards[root] ?? [:]
         let after = changes.applied(to: before)
         // A watch that became broken is said once, where it is read.
@@ -113,7 +120,11 @@ final class VigilPhoneWatches: ObservableObject {
     /// opens (a sheet dismissed).
     func host(left: @escaping @MainActor () -> Void = {}) -> VigilWatchHost {
         VigilWatchHost(
-            here: nil,
+            here: nil, online: online, lastSeen: lastSeen,
+            act: { [weak self] root, action in
+                guard let node = self?.node else { throw URLError(.notConnectedToInternet) }
+                return try await VigilLink.call(node, device: root, .watchAction(action))
+            },
             mac: { [weak self] root in self?.macName(root) ?? "a Mac" },
             pane: { root, pane in VigilPhoneMessages.title(root: root, pane: pane) },
             open: { root, pane in

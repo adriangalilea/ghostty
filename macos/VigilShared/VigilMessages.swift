@@ -723,6 +723,9 @@ struct VigilChatView: View {
                     // takes a row of its own under it, never over its buttons.
                     .transformEnvironment(\.inkTailRoom) { if under { $0 = nil } }
                 if let standing {
+                    if standing.post.by.raw.hasPrefix("member:watch:") && standing.post.mentions.contains(.you) {
+                        VigilWatchLink(incident: standing.post.id.raw)
+                    }
                     ForEach(requests, id: \.key) { entry in
                         let member = entry.key
                         let key = Self.key(standing.post.id, member)
