@@ -328,6 +328,11 @@ private struct VigilWatchControls: View {
                     Text("Receipt \(result.id)").font(.caption.monospaced()).textSelection(.enabled)
                 }
             }
+            if record.resumable == true {
+                WatchContinuation(item: item, host: host)
+            }
+            if let id = record.predecessor { Text("Continued from \(id)").textSelection(.enabled) }
+            if let id = record.successor { Text("Successor \(id)").textSelection(.enabled) }
             if record.live { Button("Stop watch", role: .destructive) { perform(.stop) } }
             if pending { ProgressView() }
             if let failure { Text(failure).foregroundStyle(InkTone.warn.color) }
@@ -449,6 +454,47 @@ private struct WatchDeliveryControls: View {
                 let data = try await host.act(item.root, action)
                 if kind == .preview { preview = try JSONDecoder().decode(WatchPreview.self, from: data) }
             } catch { failure = String(describing: error) }
+        }
+    }
+}
+
+private struct WatchContinuation: View {
+    let item: VigilWatchItem
+    let host: VigilWatchHost
+    @State private var target = ""
+    @State private var review: WatchPreview?
+    @State private var pending = false
+    @State private var errorText: String?
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text("Continue future work").font(.headline)
+            TextField("Owner pane ID or @role", text: $target)
+                .onChange(of: target) { _, _ in review = nil }
+            if let review {
+                Text("\(review.address.member) · \(review.address.pane) · \(review.address.conversation)")
+                Text(review.text).textSelection(.enabled)
+                Button("Approve new feed") { ask(.resume, owner: review.address) }
+            } else {
+                Button("Review continuation") { ask(.reviewRun) }.disabled(target.isEmpty)
+            }
+            if let errorText { Text(errorText).foregroundStyle(InkTone.warn.color) }
+        }
+        .onChange(of: item.record.revision) { _, _ in review = nil }
+        .disabled(pending)
+    }
+
+    private func ask(_ kind: WatchAction.Kind, owner: WatchAddress? = nil) {
+        guard let revision = item.record.revision else { return }
+        let action = WatchAction(kind, watch: item.record.id, revision: revision, target: target, expected: owner)
+        pending = true
+        errorText = nil
+        Task {
+            defer { pending = false }
+            do {
+                let bytes = try await host.act(item.root, action)
+                if kind == .reviewRun { review = try JSONDecoder().decode(WatchPreview.self, from: bytes) }
+            } catch { errorText = String(describing: error) }
         }
     }
 }
