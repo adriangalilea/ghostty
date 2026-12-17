@@ -46,9 +46,8 @@ struct PaneProblemItem: Identifiable {
         var status: Restart.Status?
 
         var selection: Restart.Selection? {
-            guard let menu, let account, let conversation else { return nil }
-            return .init(instance: menu.instance, revision: menu.revision, conversation: conversation.id,
-                         account: account, over: menu.scheduled)
+            guard let conversation else { return nil }
+            return menu?.restart(conversation: conversation.id, account: account)
         }
     }
     let subject: Subject
