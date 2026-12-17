@@ -232,7 +232,7 @@ class VigilStatusItem: NSObject, NSMenuDelegate {
         // Every watch on every Mac: what is broken is counted in its title.
         let broken = VigilWatchStore.shared.brokenTotal
         let watches = NSMenuItem(
-            title: broken > 0 ? "Watches (\(broken) broken)…" : "Watches…", action: #selector(openWatches(_:)), keyEquivalent: "")
+            title: broken > 0 ? "Watches (\(broken) unresolved)…" : "Watches…", action: #selector(openWatches(_:)), keyEquivalent: "")
         watches.target = self
         watches.image = NSImage(systemSymbolName: "binoculars", accessibilityDescription: nil)
         menu.addItem(watches)

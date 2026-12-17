@@ -105,7 +105,7 @@ final class VigilPhoneWatches: ObservableObject {
     private func remark() {
         let next = VigilWatchList.marks(boards)
         if !VigilWatchList.drawSame(next, marks.reaching) { marks.reaching = next }
-        let broken = boards.values.flatMap(\.values).filter(\.isBroken).count
+        let broken = boards.values.flatMap(\.values).filter { $0.isBroken || $0.queued }.count
         if broken != marks.broken { marks.broken = broken }
     }
 

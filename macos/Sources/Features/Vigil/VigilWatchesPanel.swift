@@ -40,7 +40,7 @@ final class VigilWatchStore: ObservableObject {
     private nonisolated static let hub = Local.Client(socket: VigilPaths.hub)
     private var following: [String: Task<Void, Never>] = [:]
 
-    var brokenTotal: Int { boards.values.flatMap(\.values).filter(\.isBroken).count }
+    var brokenTotal: Int { boards.values.flatMap(\.values).filter { $0.isBroken || $0.queued }.count }
 
     // MARK: Following (VigilRemote says when the hub answers and which Macs there are)
 

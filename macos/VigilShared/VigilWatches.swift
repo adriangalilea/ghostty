@@ -96,11 +96,40 @@ struct VigilWatches: View {
     let boards: [String: [String: WatchRecord]]
     let host: VigilWatchHost
 
+    private enum Tab: String, CaseIterable {
+        case queue = "Queue", attention = "Needs attention", running = "Running", history = "History"
+        func includes(_ record: WatchRecord) -> Bool {
+            switch self {
+            case .queue: record.queued
+            case .attention: record.isBroken
+            case .running: record.live
+            case .history: !record.live && !record.queued && !record.isBroken
+            }
+        }
+    }
+    @State private var selected: Tab?
     var body: some View {
-        Attention.List(VigilWatchList.sections(VigilWatchList.items(boards)), unread: { $0.record.isBroken }) { item in
-            VigilWatchRow(item: item, host: host)
-        } empty: {
-            Text("No watch on any Mac. `vigil watch` arms one.").foregroundStyle(.secondary)
+        let all = VigilWatchList.items(boards)
+        let current = selected ?? Tab.allCases.first(where: { tab in all.contains { tab.includes($0.record) } }) ?? .queue
+        let rows = all.filter { current.includes($0.record) }
+        VStack(alignment: .leading) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    ForEach(Tab.allCases, id: \.self) { tab in
+                        let count = all.filter { tab.includes($0.record) }.count
+                        Button("\(tab.rawValue) \(count)") { selected = tab }
+                            .buttonStyle(.bordered)
+                            .tint(tab == current ? Color.accentColor : Color.secondary)
+                            .accessibilityAddTraits(tab == current ? .isSelected : [])
+                    }
+                }
+            }
+            Attention.List([Attention.ListSection(current.rawValue, rows)].filter { !$0.items.isEmpty },
+                           unread: { $0.record.isBroken || $0.record.queued }) { item in
+                VigilWatchRow(item: item, host: host)
+            } empty: {
+                Text("No watches here.").foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -173,7 +202,8 @@ struct VigilWatchRow: View {
     private var when: Double { record.state.since ?? record.runs.last?.started ?? record.created }
 
     private var detail: String {
-        var words = record.state.words
+        let count = record.results?.filter(\.waiting).count ?? 0
+        var words = count == 0 ? record.state.words : "\(count) waiting · \(record.state.kind.rawValue)"
         if let deadline = record.state.deadline {
             words += ", until \(Date(timeIntervalSince1970: deadline).formatted(date: .omitted, time: .shortened))"
         }
@@ -202,6 +232,11 @@ struct VigilWatchFacts: View {
                         }
                         .buttonStyle(.plain)
                     }
+                }
+                InkFact("Watch") { Text(record.id).textSelection(.enabled) }
+                if let budget = record.budget {
+                    InkFact("Owner") { Text(budget.owner.map { "\($0.member) · \($0.conversation)" } ?? "You") }
+                    InkFact("Budget") { Text("\(budget.starts) of \(budget.limit) starts · expires \(Date(timeIntervalSince1970: budget.expires).formatted())") }
                 }
                 InkFact("State") { Text(record.state.words) }
                 if let runner = record.runner { InkFact("Runner") { Text("process \(runner)").monospacedDigit() } }
@@ -285,6 +320,14 @@ private struct VigilWatchControls: View {
                     }
                 }
             }
+            ForEach(record.results ?? []) { result in
+                if result.waiting {
+                    WatchDeliveryControls(result: result, item: item, host: host)
+                } else {
+                    Text("\(result.original) · \(result.state.rawValue) · \(result.decision ?? result.address?.member ?? "") · \(result.resolved.map { Date(timeIntervalSince1970: $0).formatted() } ?? "Awaiting receipt")")
+                    Text("Receipt \(result.id)").font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
             if record.live { Button("Stop watch", role: .destructive) { perform(.stop) } }
             if pending { ProgressView() }
             if let failure { Text(failure).foregroundStyle(InkTone.warn.color) }
@@ -336,5 +379,76 @@ struct VigilWatchLink: View {
                 .frame(width: 540, height: 480)
                 #endif
             }
+    }
+}
+
+private struct WatchDeliveryControls: View {
+    let result: WatchResult
+    let item: VigilWatchItem
+    let host: VigilWatchHost
+    @State private var target = ""
+    @State private var preview: WatchPreview?
+    @State private var pending = false
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            Text("Run \(result.occurrence) → \(result.original)").font(.headline)
+            Text("Saved \(Date(timeIntervalSince1970: result.at).formatted()) · expires \(Date(timeIntervalSince1970: result.expires).formatted())")
+                .font(.caption)
+            if result.state == .parked {
+                Button("Wake original agent") { request(.wake) }
+            } else if result.state == .unassigned {
+                Text("Original recipient unavailable").foregroundStyle(InkTone.warn.color)
+            } else {
+                Text("Waiting for a unique recipient or an earlier receipt").foregroundStyle(.secondary)
+            }
+            if let pane = result.newPane {
+                Button("Open \(pane)") { host.open(item.root, pane) }
+                if result.admitted == true {
+                    Button("Review new recipient") { target = pane; request(.preview, pane) }
+                } else { Text("Waiting for agent admission") }
+            } else if result.spawning == true {
+                Button("Check original pane receipt") { request(.receipt) }
+            } else if let workspace = item.record.workspace {
+                Menu("Start new pane in \(workspace)") {
+                    Button("Codex") { request(.spawn, "codex") }
+                    Button("Claude") { request(.spawn, "claude") }
+                }
+            }
+            HStack {
+                TextField("@role or pane ID", text: $target)
+                    .onChange(of: target) { _, _ in preview = nil }
+                Button("Review") { request(.preview, target) }.disabled(target.isEmpty)
+            }
+            if let preview {
+                Text("Only this result · \(preview.address.member) in \(preview.address.pane) · \(preview.address.conversation)")
+                ScrollView { Text(preview.text).textSelection(.enabled) }.frame(maxHeight: 140)
+                Button("Confirm handover") { request(.confirm, target, preview.address) }
+            }
+            HStack {
+                Button("Done elsewhere") { request(.close, "done") }
+                Button("Duplicate") { request(.close, "duplicate") }
+            }
+            if pending { ProgressView() }
+            if let failure { Text(failure).foregroundStyle(InkTone.warn.color) }
+        }
+        .disabled(pending)
+        .onChange(of: item.record.revision) { _, _ in preview = nil }
+    }
+
+    private func request(_ kind: WatchAction.Kind, _ destination: String? = nil, _ address: WatchAddress? = nil) {
+        guard let revision = item.record.revision else { return }
+        let action = WatchAction(kind, watch: item.record.id, revision: revision, item: result.id, target: destination, expected: address)
+        pending = true
+        failure = nil
+        Task {
+            defer { pending = false }
+            do {
+                let data = try await host.act(item.root, action)
+                if kind == .preview { preview = try JSONDecoder().decode(WatchPreview.self, from: data) }
+            } catch { failure = String(describing: error) }
+        }
     }
 }
