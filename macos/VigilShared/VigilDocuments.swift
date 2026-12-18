@@ -636,9 +636,12 @@ struct VigilDocuments: View {
         }
     }
 
-    /// A skill by its name, any other by its file's.
     private static func title(_ document: PaneDocument) -> String {
-        document.kind == .skill ? document.name ?? "skill" : ((document.named ?? document.path) as NSString).lastPathComponent
+        if document.kind == .skill { return document.name ?? "skill" }
+        if document.kind == .plan, let name = document.name {
+            return document.loaded.map { "\(name) · \(clock($0))" } ?? name
+        }
+        return ((document.named ?? document.path) as NSString).lastPathComponent
     }
 
     private static func folder(_ document: PaneDocument, home: String) -> String {
