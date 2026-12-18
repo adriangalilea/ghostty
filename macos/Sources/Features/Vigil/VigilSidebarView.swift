@@ -148,6 +148,8 @@ struct VigilSidebarView: View {
             footer
         }
         .restartNotice($restartNotice)
+        .onReceive(VigilSidebarSnapshots.shared.$visible.dropFirst().filter { $0 }
+            .receive(on: DispatchQueue.main)) { _ in model.refresh(immediate: true, reason: "visible") }
         .onReceive(NotificationCenter.default.publisher(for: VigilWorkspaces.titleDidChange)
             .receive(on: DispatchQueue.main)) { _ in model.refresh(reason: "titles") }
         .onReceive(NotificationCenter.default.publisher(for: VigilWorkspaces.stateDidChange)

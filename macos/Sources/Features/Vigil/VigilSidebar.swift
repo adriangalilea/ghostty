@@ -310,6 +310,7 @@ final class VigilSidebarModel: ObservableObject {
     @Published private(set) var focus: VigilWorkspaces.ActiveChain?
 
     func refreshFocus() {
+        guard VigilSidebarSnapshots.shared.visible else { return }
         let fresh = VigilWorkspaces.shared.activeChain(in: hostController)
         if fresh != focus { focus = fresh }
     }
@@ -335,7 +336,7 @@ final class VigilSidebarModel: ObservableObject {
     /// throttle for human-rate triggers (a key-window or focus change):
     /// the tree must repaint with the click, never a tick later.
     func refresh(immediate: Bool = false, reason: String = "action") {
-        guard menusTracking == 0 else { return }
+        guard VigilSidebarSnapshots.shared.visible, menusTracking == 0 else { return }
         // Storm tripwire on RATE, not lifetime count: the cumulative
         // version screamed !! every ~17 min of NORMAL use, training the
         // marker to be ignored. The real storm was hundreds of calls/s.
@@ -401,7 +402,7 @@ final class VigilSidebarModel: ObservableObject {
     /// Built rows land (`VigilSidebarSnapshots`): this bar shows them,
     /// unless a drag owns the order.
     private func apply(_ built: SidebarBuilt) {
-        guard draggingItem == nil, menusTracking == 0 else { return }
+        guard VigilSidebarSnapshots.shared.visible, draggingItem == nil, menusTracking == 0 else { return }
         if let held = previewUntil {
             guard built.capture > held else { return }
             previewUntil = nil

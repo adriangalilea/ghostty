@@ -335,7 +335,7 @@ final class VigilMessageStore: ObservableObject {
 /// out of the right bar.
 @MainActor
 enum VigilMessagesPanel {
-    private static var shown: NSWindow?
+    private(set) static var shown: NSWindow?
     /// The chat the window shows, held for the window's life.
     private static let chosen = Chosen()
 
@@ -532,6 +532,11 @@ private struct VigilMessagesWindow: View {
                 }.frame(maxHeight: 360)
             }
             VigilChat(chats: chats, chosen: $chosen.id)
+        }
+        // There may be no terminal window to request the pane names.
+        .onAppear { VigilSidebarSnapshots.shared.request() }
+        .onReceive(NotificationCenter.default.publisher(for: VigilWorkspaces.stateDidChange)) { _ in
+            VigilSidebarSnapshots.shared.request()
         }
     }
 }

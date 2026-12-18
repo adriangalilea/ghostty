@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import VigilWire
@@ -11,6 +12,55 @@ import VigilWire
 @MainActor
 final class VigilSidebarSnapshots {
     static let shared = VigilSidebarSnapshots()
+
+    /// Only the presentation sleeps. The directory, attention, the status
+    /// item and phone activity continue to follow their own inputs.
+    @Published private(set) var visible = false
+    private var asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+    private var checking = false
+    private var discardedThrough: UInt64 = 0
+
+    private init() {
+        VigilWorkspaces.onPresenceInputs { [weak self] in self?.checkVisibility() }
+        let center = NSWorkspace.shared.notificationCenter
+        for (name, sleeping) in [(NSWorkspace.screensDidSleepNotification, true),
+                                 (NSWorkspace.screensDidWakeNotification, false)] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.asleep = sleeping
+                    self?.checkVisibility()
+                }
+            }
+        }
+        checkVisibility()
+    }
+
+    private var hasReader: Bool {
+        !asleep && !NSApp.isHidden && NSApp.windows.contains { window in
+            (window.windowController is TerminalController || window === VigilMessagesPanel.shown)
+                && window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+        }
+    }
+
+    // Window notifications can precede the change they announce. Check
+    // once next turn, even when several windows move together.
+    private func checkVisibility() {
+        guard !checking else { return }
+        checking = true
+        DispatchQueue.main.async { [self] in
+            checking = false
+            let seen = hasReader
+            if seen != visible {
+                visible = seen
+                if !seen {
+                    discardedThrough = captures
+                    again = false
+                    return
+                }
+                request()
+            }
+        }
+    }
 
     /// The rows last built; capture 0 until the first build lands.
     @Published private(set) var built = SidebarBuilt()
@@ -30,10 +80,11 @@ final class VigilSidebarSnapshots {
     /// within a turn (each window's bar hears the same notification) is one
     /// read, and asks while a build runs are one read after it.
     func request() {
-        guard !scheduled else { return }
+        guard visible, !scheduled else { return }
         scheduled = true
         DispatchQueue.main.async { [self] in
             scheduled = false
+            guard visible, hasReader else { return }
             if building {
                 again = true
             } else {
@@ -76,6 +127,13 @@ final class VigilSidebarSnapshots {
     /// `rows`: nil when they are the same as the last built.
     private func finish(capture: UInt64, rows: [VigilWorkspaces.SidebarWorkspaceRow]?, writers: [ConversationRef: ConversationProblem]) {
         building = false
+        defer {
+            if again {
+                again = false
+                request()
+            }
+        }
+        guard visible, capture > discardedThrough, hasReader else { return }
         var next = built
         next.capture = capture
         if let rows {
@@ -87,9 +145,5 @@ final class VigilSidebarSnapshots {
             VigilMessageStore.shared.rows(rows)
         }
         built = next
-        if again {
-            again = false
-            request()
-        }
     }
 }
