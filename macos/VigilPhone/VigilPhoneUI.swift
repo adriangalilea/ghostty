@@ -375,6 +375,7 @@ struct TreeNodeView: View {
     @State private var showingWatches = false
     @State private var restartNotice: RestartNotice?
     @State private var copyDetails: PhoneCopyDetails?
+    @State private var forkPicker: ForkPicker?
     @ObservedObject private var watches = VigilPhoneWatches.shared.marks
     private var foldable: Bool { !node.children.isEmpty }
 
@@ -507,6 +508,7 @@ struct TreeNodeView: View {
         .contextMenu { menuItems }
         .restartNotice($restartNotice)
         .sheet(item: $copyDetails) { $0 }
+        .sheet(item: $forkPicker) { $0 }
         .sheet(isPresented: $showingWatches) {
             if let ref = node.pane { PhonePaneWatches(ref: ref) }
         }
@@ -546,7 +548,7 @@ struct TreeNodeView: View {
             } else {
                 Section {
                     CreateItems(host: host, anchor: node.anchor, splits: node.kind == .pane,
-                                forks: node.kind == .pane && node.glance?.conversation != nil,
+                                forkSource: node.kind == .pane ? node.glance : nil, choosing: $forkPicker,
                                 folder: node.anchor.flatMap { model.folder(of: $0, on: host) }) { ref in
                         model.typeInto = ref
                         model.opening = ref
@@ -1513,6 +1515,7 @@ struct PaneScreen: View {
     /// The pane's watches, over the screen (its menu).
     @State private var showingWatches = false
     @State private var copyDetails: PhoneCopyDetails?
+    @State private var forkPicker: ForkPicker?
     @ObservedObject private var watches = VigilPhoneWatches.shared.marks
 
     enum Mode: CaseIterable {
@@ -1624,6 +1627,7 @@ struct PaneScreen: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar { toolbar }
         .sheet(item: $copyDetails) { $0 }
+        .sheet(item: $forkPicker) { $0 }
         .sheet(isPresented: $showingWatches) { PhonePaneWatches(ref: current) }
         .task {
             screenVisible = true
@@ -1775,7 +1779,7 @@ struct PaneScreen: View {
                     // keyboard up; or a workspace in this pane's folder.
                     Section {
                         CreateItems(host: current.host, anchor: node?.anchor, splits: true,
-                                    forks: node?.glance?.conversation != nil,
+                                    forkSource: node?.glance, choosing: $forkPicker,
                                     folder: model.folder(of: current.pane, on: current.host)) { ref in
                             model.typeInto = ref
                             switchTo(ref)

@@ -32,23 +32,22 @@ struct CreateItems: View {
     let splits: Bool
     /// The anchor's agent holds a conversation (its glance names one): a
     /// fork of it is offered, on the pane's own row or screen.
-    var forks = false
+    let forkSource: PaneGlance?
+    @Binding var choosing: ForkPicker?
     /// The folder a new workspace starts in.
     let folder: String?
     let landed: @MainActor (PaneRef) -> Void
     @EnvironmentObject private var model: VigilPhone
 
     var body: some View {
-        if let anchor, forks {
-            // The same state under a new id, in a pane of its own; this
-            // one goes on.
-            Button { model.begin(.fork(of: anchor, direction: nil), on: host, landed: landed) } label: {
-                Label("Fork in new tab", systemImage: "arrow.branch")
-            }
-            if splits {
-                Button { model.begin(.fork(of: anchor, direction: "right"), on: host, landed: landed) } label: {
-                    Label("Fork beside", systemImage: "arrow.branch")
-                }
+        if let anchor, let source = forkSource?.reference {
+            let model = self.model
+            let ref = PaneRef(host: host, pane: anchor, title: anchor)
+            PaneForkMenu(source: source, mac: host.id, current: forkSource?.account,
+                         read: { current in try await model.accounts(ref, agent: source.agent, current: current) },
+                         choosing: $choosing) { beside, choice in
+                model.begin(.fork(of: anchor, direction: beside ? "right" : nil, source: source, choice: choice),
+                            on: host, landed: landed)
             }
         }
         if let anchor {

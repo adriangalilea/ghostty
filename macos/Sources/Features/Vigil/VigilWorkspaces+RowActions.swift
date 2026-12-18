@@ -141,9 +141,11 @@ extension VigilWorkspaces {
     /// A fork of the conversation the pane `anchor` holds, in a pane of its
     /// own: a split to its right (`beside`), or a tab after its tab. The
     /// original goes on; its home starts the fork from its own record.
-    func fork(_ home: RowHome, pane anchor: String, beside: Bool, in host: TerminalController?) {
+    func fork(_ home: RowHome, pane anchor: String, source: ConversationRef, choice: Fork.Choice?,
+              beside: Bool, in host: TerminalController?) {
         born(home, failing: "Not forked", in: host) {
-            .fork(in: home.workspace, revision: $0, anchor: home.there(anchor), split: beside ? "right" : nil)
+            .fork(in: home.workspace, revision: $0, anchor: home.there(anchor), split: beside ? "right" : nil,
+                  expecting: choice == nil ? nil : source, choice: choice)
         }
     }
 

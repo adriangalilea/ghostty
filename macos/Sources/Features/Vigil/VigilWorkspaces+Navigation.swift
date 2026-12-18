@@ -439,8 +439,7 @@ extension VigilWorkspaces {
         if request.forks {
             // The fork's line is this Mac's own: built from its broker's
             // record of the anchor's conversation, never from the wire.
-            guard let held = Self.heldConversations(pane: anchor.id).first, let source = Fork.source(held.conversation),
-                  let birth = Fork.birth(of: source, folder: folder) else {
+            guard let held = Self.heldConversations(pane: anchor.id).first, let source = Fork.source(held.conversation) else {
                 return refused("not_forkable", "That pane holds no conversation its agent can fork.")
             }
             if let expected = request.expectedConversation {
@@ -448,6 +447,11 @@ extension VigilWorkspaces {
                       expected == ConversationRef(agent: source.harness, id: source.conversation) else {
                     return refused("conversation_changed", "The source pane no longer shows a running agent holding the conversation you chose.")
                 }
+            }
+            guard let birth = Fork.birth(of: source, folder: folder, choice: request.forkChoice) else {
+                return refused("not_forkable", request.forkChoice == nil
+                    ? "This conversation cannot be forked."
+                    : "That profile is unavailable or its login changed. Choose an account again.")
             }
             command = birth.program
             guard let shell = getpwuid(getuid())?.pointee.pw_shell else { return refused("no_shell", "The login shell could not be read.") }

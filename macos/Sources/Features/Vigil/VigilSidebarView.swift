@@ -29,6 +29,7 @@ struct VigilSidebarView: View {
     /// and the lit control says so.
     @State private var hoveredFold: String?
     /// The Mac whose facts stand open beside its header, by its fold key.
+    @State private var forkPicker: ForkPicker?
     @State private var restartNotice: RestartNotice?
     @State private var machineDetails: String?
 
@@ -148,6 +149,7 @@ struct VigilSidebarView: View {
             footer
         }
         .restartNotice($restartNotice)
+        .sheet(item: $forkPicker) { $0 }
         .onReceive(VigilSidebarSnapshots.shared.$visible.dropFirst().filter { $0 }
             .receive(on: DispatchQueue.main)) { _ in model.refresh(immediate: true, reason: "visible") }
         .onReceive(NotificationCenter.default.publisher(for: VigilWorkspaces.titleDidChange)
@@ -1218,17 +1220,12 @@ struct VigilSidebarView: View {
                 // Its agent's conversation, forked: a second pane starts
                 // from the same state under a new id and this one goes on.
                 // Only where an agent holds a conversation (never a shell).
-                if let there, pane.conversation != nil, !pane.isDock {
-                    Menu {
-                        menu {
-                            Button {
-                                VigilWorkspaces.shared.fork(home, pane: there, beside: true, in: model.hostController)
-                            } label: { Label("Beside", systemImage: "rectangle.split.2x1") }
-                            Button {
-                                VigilWorkspaces.shared.fork(home, pane: there, beside: false, in: model.hostController)
-                            } label: { Label("In New Tab", systemImage: "plus.rectangle.on.rectangle") }
-                        }
-                    } label: { Label("Fork", systemImage: "arrow.branch") }
+                if let there, let source = pane.conversationRef, !pane.isDock {
+                    PaneForkMenu(source: source, mac: home.device, current: pane.account,
+                                 read: accountsAsk(.init(mac: home.device, agent: source.agent)), choosing: $forkPicker) { beside, choice in
+                        VigilWorkspaces.shared.fork(home, pane: there, source: source, choice: choice,
+                                                    beside: beside, in: model.hostController)
+                    }
                 }
                 // Its conversation was written on two Macs: both copies, and
                 // which goes on.

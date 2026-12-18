@@ -710,7 +710,7 @@ final class VigilPhone: ObservableObject {
         /// A fork of the conversation the pane `of` holds (VigilWire's
         /// `Fork`): a split beside it (`direction`), or a tab of its own.
         /// Its Mac starts it from its own record; nothing is named here.
-        case fork(of: String, direction: String?)
+        case fork(of: String, direction: String?, source: ConversationRef, choice: Fork.Choice?)
         /// A workspace whose pane resumes a conversation: its Mac builds the
         /// line from where it holds the transcript; nothing is named here.
         case resume(ConversationRef, folder: String, label: String?)
@@ -771,14 +771,15 @@ final class VigilPhone: ObservableObject {
             request = .create(cwd: cwd, command: command, label: label)
         case .resume(let ref, let folder, let label):
             request = .create(resuming: ref, folder: folder, label: label)
-        case .tab(let anchor, _), .split(let anchor, _, _), .fork(let anchor, _):
+        case .tab(let anchor, _), .split(let anchor, _, _), .fork(let anchor, _, _, _):
             guard let place = directories[host.id]?.place(of: anchor) else {
                 throw CreateError.unplaced("That pane is no longer in a workspace on \(host.name).")
             }
             let revision = place.workspace.layoutRevision
             switch birth {
-            case .fork(_, let direction):
-                request = .fork(in: place.workspace.name, revision: revision, anchor: anchor, split: direction)
+            case .fork(_, let direction, let source, let choice):
+                request = .fork(in: place.workspace.name, revision: revision, anchor: anchor, split: direction,
+                                expecting: choice == nil ? nil : source, choice: choice)
             case .split(_, let direction, let command):
                 request = .birth(in: place.workspace.name, revision: revision, anchor: anchor, split: direction, command: command)
             default:

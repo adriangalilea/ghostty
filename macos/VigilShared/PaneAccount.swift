@@ -65,6 +65,95 @@ struct PaneRestartMenu: View {
     }
 }
 
+/// Both placements show and send the same pick. The router ranks a fork
+/// for its configured model, which may differ from the source pane's.
+struct PaneForkMenu: View {
+    let source: ConversationRef
+    let mac: String?
+    let current: String?
+    let read: VigilAccountFacts.Ask
+    @Binding var choosing: ForkPicker?
+    let launch: @MainActor (Bool, Fork.Choice?) -> Void
+    @ObservedObject private var store = VigilAccountFacts.shared
+
+    var body: some View {
+        let key = VigilAccountFacts.Key(mac: mac, agent: source.agent)
+        let facts = store.reading(key)?.facts
+        let route = facts?.route()
+        let pick = (route?.pick).flatMap { facts?.account($0) }
+        let choice = pick.map { Fork.Choice($0.name, login: $0.account) }
+        ForEach([true, false], id: \.self) { beside in
+            Button { launch(beside, choice) } label: {
+                Label(beside ? "Fork Beside" : "Fork in New Tab", systemImage: beside ? "rectangle.split.2x1" : "plus.rectangle.on.rectangle")
+                if let pick {
+                    Text(["On " + pick.name, route?.deferral].compactMap { $0 }.joined(separator: " · "))
+                }
+            }
+        }
+        if source.agent == "claude" || source.agent == "codex" {
+            Button {
+                choosing = ForkPicker(key: key, current: current, read: read, launch: launch)
+            } label: { Label("Fork As…", systemImage: "arrow.branch") }
+            .task(id: key) { store.want(key, current: false, reread: true, ask: read) }
+        }
+    }
+}
+
+struct ForkPicker: View, Identifiable {
+    let id = UUID()
+    let key: VigilAccountFacts.Key
+    let current: String?
+    let read: VigilAccountFacts.Ask
+    let launch: @MainActor (Bool, Fork.Choice?) -> Void
+    @ObservedObject private var store = VigilAccountFacts.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: .inkBlock) {
+            HStack {
+                Text("Fork As").font(.headline)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: .inkBlock) {
+                    switch store.reading(key) {
+                    case .facts(let facts):
+                        if let note = facts.route()?.deferral { Text(note).inkText(.detail) }
+                        ForEach(PaneAccount.lines(facts, model: facts.model, switchingFrom: nil), id: \.account.name) { line in
+                            Divider()
+                            let account = line.account
+                            AccountRow(account: account, current: account.name == current, pick: line.pick,
+                                       spent: line.spent, router: ResumeLine.router(key.agent), now: Date(),
+                                       cached: store.checking(key) || store.trouble(key) != nil, model: facts.model)
+                            HStack {
+                                Button("Beside") { fork(account, beside: true) }
+                                Button("New Tab") { fork(account, beside: false) }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(!line.usable)
+                        }
+                        if facts.accounts.isEmpty { Text("No accounts on this Mac.") }
+                    case .failed(let reason): Text(reason)
+                    case nil: ProgressView("Reading accounts…")
+                    }
+                    if let why = store.trouble(key) { Text(why).inkText(.detail) }
+                }
+            }
+        }
+        .padding()
+        #if os(macOS)
+        .frame(width: 420, height: 510)
+        #endif
+        .onAppear { store.want(key, current: true, ask: read) }
+    }
+
+    private func fork(_ account: AgentAccounts.Account, beside: Bool) {
+        dismiss()
+        launch(beside, Fork.Choice(account.name, login: account.account))
+    }
+}
+
 /// A pane's account and every move of its conversation to another, as its
 /// row knows them: the one model behind the account label and its card, on
 /// the Mac and the phone. The accounts themselves are agent-hud's document
@@ -170,10 +259,14 @@ struct PaneAccount: Equatable {
     /// pane runs: its route's order, then any account the route did not weigh.
     func lines(_ accounts: AgentAccounts?) -> [Line] {
         guard let accounts else { return [] }
-        let route = accounts.route(for: menu?.model)
+        return Self.lines(accounts, model: menu?.model, switchingFrom: profile)
+    }
+
+    static func lines(_ accounts: AgentAccounts, model: String?, switchingFrom profile: String?) -> [Line] {
+        let route = accounts.route(for: model)
         let ordered = (route?.order ?? []).compactMap { accounts.account($0) }
         let listed = ordered + accounts.accounts.filter { entry in !ordered.contains { $0.name == entry.name } }
-        let current = accounts.account(profile)
+        let current = profile.flatMap { accounts.account($0) }
         return listed.map { entry in
             let same = entry.name != profile && current?.sharesLogin(with: entry) == true
             return Line(account: entry, spent: route?.spent.contains(entry.name) ?? false,
