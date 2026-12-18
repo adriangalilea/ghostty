@@ -2,6 +2,64 @@ import Ink
 import SwiftUI
 import VigilWire
 
+extension Restart {
+    /// Whether the person may also want to interrupt work instead of waiting.
+    static func busy(_ state: AgentState?, _ background: PaneGlance.Background?) -> Bool {
+        if let background, background.agents + background.shells + background.others > 0 { return true }
+        return state == .working || state == .blocked || state == .interrupting
+    }
+}
+
+/// The menu goes away on press. Its row host presents only a refusal or a
+/// draft decision. Progress and the outcome stay on the broker's ticket.
+struct RestartNotice {
+    let message: String
+    let proceed: (() -> Void)?
+}
+
+extension View {
+    func restartNotice(_ notice: Binding<RestartNotice?>) -> some View {
+        alert(notice.wrappedValue?.proceed == nil ? "Couldn’t restart" : "Unsent draft", isPresented: Binding(
+            get: { notice.wrappedValue != nil }, set: { if !$0 { notice.wrappedValue = nil } }
+        ), presenting: notice.wrappedValue) { item in
+            if let proceed = item.proceed {
+                Button("Restart and drop the draft", role: .destructive, action: proceed)
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button("OK", role: .cancel) {}
+            }
+        } message: { item in Text(item.message) }
+    }
+}
+
+struct PaneRestartMenu: View {
+    let selection: Restart.Selection
+    let busy: Bool
+    @Binding var notice: RestartNotice?
+    let request: (Restart.Intent) async throws -> Restart.Answer
+
+    var body: some View {
+        Button { send(.resume(selection)) } label: { Label("Restart", systemImage: "arrow.clockwise") }
+        if busy {
+            Button { send(.resumeNow(selection)) } label: { Label("Restart now", systemImage: "bolt") }
+        }
+    }
+
+    private func send(_ intent: Restart.Intent) {
+        Task { @MainActor in
+            do {
+                let answer = try await request(intent)
+                guard answer.outcome == .refused else { return }
+                let message = [answer.said, answer.draft].compactMap { $0 }.joined(separator: "\n\n")
+                let proceed: (() -> Void)? = Restart(intent).confirmingDrop(answer).map { next in { send(next) } }
+                notice = RestartNotice(message: message, proceed: proceed)
+            } catch {
+                notice = RestartNotice(message: error.localizedDescription, proceed: nil)
+            }
+        }
+    }
+}
+
 /// A pane's account and every move of its conversation to another, as its
 /// row knows them: the one model behind the account label and its card, on
 /// the Mac and the phone. The accounts themselves are agent-hud's document
@@ -270,6 +328,11 @@ struct PaneAccountCard: View {
             if let trouble = store.trouble(account.key) {
                 Text("Not brought up to date: \(trouble)").inkText(.caption).foregroundStyle(InkTone.warn.color)
             }
+            if account.switching == nil, let conversation = account.conversation,
+               let selection = account.menu?.restart(conversation: conversation, account: account.profile) {
+                Button("Restart here", systemImage: "arrow.clockwise") { send(.resume(selection)) }
+                    .controlSize(.small)
+            }
             switchState
             if account.menu != nil, account.switching == nil {
                 let others = lines.filter { $0.account.name != account.profile }
@@ -291,7 +354,9 @@ struct PaneAccountCard: View {
             Divider()
             HStack(alignment: .firstTextBaseline) {
                 if switching.phase == .waiting {
-                    Text("Continues on \(switching.account) when its turn and background work end.").inkText(.detail)
+                    Text(switching.account == account.profile
+                         ? "Restarts after this turn and background work finish."
+                         : "Continues on \(switching.account) when its turn and background work end.").inkText(.detail)
                 } else {
                     ProgressView().controlSize(.small)
                     Text(switching.phase == .ending ? "Ending \(account.agentName)…" : "Reopening on \(switching.account)…").inkText(.detail)
@@ -301,7 +366,7 @@ struct PaneAccountCard: View {
                 HStack {
                     Spacer()
                     if confirming == switching.account {
-                        Button("End the turn and move now", role: .destructive) {
+                        Button(switching.account == account.profile ? "Restart now" : "End the turn and move now", role: .destructive) {
                             send(account.selection(switching.account, over: switching.ticket).map { .resumeNow($0) })
                         }
                     } else {

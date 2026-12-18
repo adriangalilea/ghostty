@@ -29,6 +29,7 @@ struct VigilSidebarView: View {
     /// and the lit control says so.
     @State private var hoveredFold: String?
     /// The Mac whose facts stand open beside its header, by its fold key.
+    @State private var restartNotice: RestartNotice?
     @State private var machineDetails: String?
 
     private func rowHovered(_ id: String) -> Bool { hovered == id && hoveredFold == nil }
@@ -146,6 +147,7 @@ struct VigilSidebarView: View {
             }
             footer
         }
+        .restartNotice($restartNotice)
         .onReceive(NotificationCenter.default.publisher(for: VigilWorkspaces.titleDidChange)
             .receive(on: DispatchQueue.main)) { _ in model.refresh(reason: "titles") }
         .onReceive(NotificationCenter.default.publisher(for: VigilWorkspaces.stateDidChange)
@@ -1332,7 +1334,7 @@ struct VigilSidebarView: View {
         guard let profile = pane.account, let agent = pane.accountAgent else { return nil }
         return PaneAccount(row: row, profile: profile, agent: agent, key: .init(mac: home.device, agent: agent),
                            menu: pane.resumeMenu, conversation: pane.liveConversation?.id, resume: pane.resume,
-                           block: pane.accountBlock, busy: pane.state == .working)
+                           block: pane.accountBlock, busy: Restart.busy(pane.state, pane.background))
     }
 
     /// The pane's account label, its card hung from it.
@@ -1353,8 +1355,18 @@ struct VigilSidebarView: View {
     /// The menu's way to the card, for the keyboard and for anyone who
     /// right-clicks first: it opens the card on the label of `row`.
     @ViewBuilder private func accountItem(_ pane: VigilWorkspaces.SidebarPane, home: VigilWorkspaces.RowHome, row: String) -> some View {
-        if paneAccount(pane, home: home, row: row) != nil {
+        let hasAccount = paneAccount(pane, home: home, row: row) != nil
+        if hasAccount {
             Button { PaneAccountCards.shared.open = .init(row: row, hover: false) } label: { Label("Account…", systemImage: "person.crop.circle") }
+        }
+        if let conversation = pane.liveConversation, let menu = pane.resumeMenu, menu.scheduled == nil,
+           let selection = menu.restart(conversation: conversation.id, account: pane.account) {
+            let there = pane.paneId ?? home.there(pane.id)
+            PaneRestartMenu(selection: selection, busy: Restart.busy(pane.state, pane.background), notice: $restartNotice) {
+                try await VigilWorkspaces.shared.restartAgent(pane: there, device: home.device, request: Restart($0))
+            }
+            Divider()
+        } else if hasAccount {
             Divider()
         }
         if let goal = pane.goal {

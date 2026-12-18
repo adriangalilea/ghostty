@@ -373,6 +373,7 @@ struct TreeNodeView: View {
 
     /// The pane's watches, over the tree (its long press).
     @State private var showingWatches = false
+    @State private var restartNotice: RestartNotice?
     @State private var copyDetails: PhoneCopyDetails?
     @ObservedObject private var watches = VigilPhoneWatches.shared.marks
     private var foldable: Bool { !node.children.isEmpty }
@@ -383,7 +384,7 @@ struct TreeNodeView: View {
         guard let pane = node.pane, let glance = node.glance, let profile = glance.account else { return nil }
         return PaneAccount(row: node.id, profile: profile, agent: glance.agent, key: .init(mac: pane.host.id, agent: glance.agent),
                            menu: glance.resumeMenu, conversation: glance.reference?.id, resume: glance.resume,
-                           block: glance.accountBlock, busy: node.state == .working)
+                           block: glance.accountBlock, busy: Restart.busy(node.state, glance.background))
     }
 
     /// The pane's account label, its card hung from it.
@@ -504,6 +505,7 @@ struct TreeNodeView: View {
             }
         }
         .contextMenu { menuItems }
+        .restartNotice($restartNotice)
         .sheet(item: $copyDetails) { $0 }
         .sheet(isPresented: $showingWatches) {
             if let ref = node.pane { PhonePaneWatches(ref: ref) }
@@ -513,6 +515,13 @@ struct TreeNodeView: View {
     @ViewBuilder private var menuItems: some View {
         if paneAccount != nil {
             Button { PaneAccountCards.shared.open = .init(row: node.id, hover: false) } label: { Label("Account…", systemImage: "person.crop.circle") }
+        }
+        if let pane = node.pane, let glance = node.glance, let conversation = glance.reference,
+           let menu = glance.resumeMenu, menu.scheduled == nil,
+           let selection = menu.restart(conversation: conversation.id, account: glance.account) {
+            PaneRestartMenu(selection: selection, busy: Restart.busy(node.state, glance.background), notice: $restartNotice) {
+                try await model.restart(pane, request: Restart($0))
+            }
         }
         if let ref = node.glance?.reference, let host = model.host(of: node) {
             Button { copyDetails = PhoneCopyDetails(conversation: ref, host: host) } label: {
