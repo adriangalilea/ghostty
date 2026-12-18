@@ -157,7 +157,8 @@ struct PaneAccount: Equatable {
         let spent: Bool
         /// A bare launch of the pane's model would start on it now.
         let pick: Bool
-        var usable: Bool { !spent && account.login.state != .loggedOut }
+        let sameLogin: Bool
+        var usable: Bool { !sameLogin && !spent && account.login.state != .loggedOut }
     }
 
     /// Every account as agent-hud's document weighs them for the model the
@@ -167,7 +168,12 @@ struct PaneAccount: Equatable {
         let route = accounts.route(for: menu?.model)
         let ordered = (route?.order ?? []).compactMap { accounts.account($0) }
         let listed = ordered + accounts.accounts.filter { entry in !ordered.contains { $0.name == entry.name } }
-        return listed.map { Line(account: $0, spent: route?.spent.contains($0.name) ?? false, pick: route?.pick == $0.name) }
+        let current = accounts.account(profile)
+        return listed.map { entry in
+            let same = entry.name != profile && current?.sharesLogin(with: entry) == true
+            return Line(account: entry, spent: route?.spent.contains(entry.name) ?? false,
+                        pick: !same && route?.pick == entry.name, sameLogin: same)
+        }
     }
 
     /// A switch to `account`, chosen over what the row shows now.
@@ -333,12 +339,12 @@ struct PaneAccountCard: View {
                 Button("Restart here", systemImage: "arrow.clockwise") { send(.resume(selection)) }
                     .controlSize(.small)
             }
-            switchState
+            switchState(lines)
             if account.menu != nil, account.switching == nil {
                 let others = lines.filter { $0.account.name != account.profile }
                 if !others.isEmpty {
                     Divider()
-                    Text("Continue this conversation on").inkText(.caption)
+                    Text("Other profiles").inkText(.caption)
                     ForEach(others, id: \.account.name) { line in other(line, now: now, cached: cached) }
                 }
             } else if account.menu == nil, account.switching == nil {
@@ -349,7 +355,7 @@ struct PaneAccountCard: View {
     }
 
     /// A switch under way or one that failed.
-    @ViewBuilder private var switchState: some View {
+    @ViewBuilder private func switchState(_ lines: [PaneAccount.Line]) -> some View {
         if let switching = account.switching {
             Divider()
             HStack(alignment: .firstTextBaseline) {
@@ -383,7 +389,7 @@ struct PaneAccountCard: View {
             HStack {
                 Spacer()
                 if let openPane { Button("Open pane", action: openPane) }
-                if account.menu != nil {
+                if account.menu != nil, !lines.contains(where: { $0.account.name == failed.account && $0.sameLogin }) {
                     Button("Try again") { send(account.selection(failed.account).map { .resume($0) }) }
                 }
             }
@@ -402,7 +408,9 @@ struct PaneAccountCard: View {
             AccountRow(account: line.account, current: false, pick: line.pick, spent: line.spent,
                        router: account.router, now: now, cached: cached,
                        model: account.menu?.model, modelName: account.modelName, compact: true)
-            if line.usable {
+            if line.sameLogin {
+                Text("Same login as \(account.profile)").inkText(.caption)
+            } else if line.usable {
                 HStack(alignment: .firstTextBaseline) {
                     Text(account.busy ? "Continue here after this turn" : "Continue here")
                         .inkText(.caption).foregroundStyle(Color.accentColor)
