@@ -20,11 +20,27 @@ struct PaneAgentMark: View {
     var tint: String? = nil
 
     var body: some View {
+        let color = tint.flatMap(InkTint.init)?.color
         if let mark = AgentMark(agent: agent) {
-            AgentMarkView(mark, height: size, tint: tint.flatMap(InkTint.init)?.color)
+            AgentMarkView(mark, height: size, tint: color)
+        } else {
+            // An agent vigil knows before swift-utils draws its brand: its
+            // monogram, so the row says which agent from the first moment
+            // and gains the brand mark when AgentMarks carries it.
+            Text(verbatim: Self.monogram(agent))
+                .font(.system(size: size * 0.85, weight: .bold, design: .rounded))
+                .foregroundStyle(color ?? .secondary)
+                .frame(minWidth: size, minHeight: size)
+                .accessibilityLabel(Text(verbatim: agent))
         }
     }
 
-    /// Whether `agent` has a mark here (a row falls back to its glyph when not).
-    static func knows(_ agent: String) -> Bool { AgentMark(agent: agent) != nil }
+    /// The letters an agent is known by while it has no drawn mark.
+    private static let monograms = ["pi": "π"]
+    static func monogram(_ agent: String) -> String {
+        monograms[agent] ?? String(agent.prefix(1)).uppercased()
+    }
+
+    /// Every agent wears a face: its drawn mark, else its monogram.
+    static func knows(_ agent: String) -> Bool { !agent.isEmpty }
 }
