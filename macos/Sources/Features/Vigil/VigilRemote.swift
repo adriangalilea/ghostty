@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import MachineStates
 import VigilHarness
@@ -48,6 +49,8 @@ final class VigilRemote: ObservableObject {
     /// Each Mac's directory, followed by the hub (its socket to the hub):
     /// the hub keeps it alive across the Mac going out of reach, so the
     /// socket ends only with the hub itself.
+    private var visibility: AnyCancellable?
+    private var view: VigilWire.DirectoryView = .attention
     private var followIDs: [String: UUID] = [:]
     private var following: [String: Int32] = [:]
     /// Each Mac's state, followed the same way (its socket to the hub).
@@ -79,11 +82,15 @@ final class VigilRemote: ObservableObject {
     func start() {
         guard !started else { return }
         started = true
+        visibility = VigilSidebarSnapshots.shared.$visible.sink { [weak self] visible in
+            self?.read(visible ? .rows : .attention)
+        }
         followPeers()
     }
 
     func stop() {
         stopped = true
+        visibility = nil
         hubWatch?.cancel()
         hubWatch = nil
         if let peersSocket { shutdown(peersSocket, SHUT_RDWR) }
@@ -96,9 +103,8 @@ final class VigilRemote: ObservableObject {
 
     /// Macs whose directory moved since it was last written to disk.
     private var unkept = Set<String>()
-    private var receivedDirectories: [String: Directory] = [:]
 
-    func sourceDirectory(_ device: String) -> Directory? { receivedDirectories[device] ?? host(device)?.directory }
+    func sourceDirectory(_ device: String) -> Directory? { host(device)?.directory }
 
     private var keeping: DispatchWorkItem?
 
@@ -139,7 +145,6 @@ final class VigilRemote: ObservableObject {
         do {
             guard let pairing = peer.pairing, let kept = try KeptDirectory.read(peer.id, in: VigilPaths.away),
                   kept.pairing == pairing else { return host }
-            receivedDirectories[peer.id] = kept.directory
             host.directory = kept.directory.projected
             host.received = Date(timeIntervalSince1970: kept.received)
             host.error = "not heard yet"
@@ -335,7 +340,6 @@ final class VigilRemote: ObservableObject {
         for device in Set(hosts.map(\.device)).symmetricDifference(wanted) {
             VigilWorkspaces.shared.moveContact(device, waiting: true, recheck: true)
         }
-        receivedDirectories = receivedDirectories.filter { continuing.contains($0.key) }
         for (device, fd) in following where !continuing.contains(device) {
             followIDs[device] = nil
             following[device] = nil
@@ -367,11 +371,22 @@ final class VigilRemote: ObservableObject {
         NotificationCenter.default.post(name: VigilWorkspaces.stateDidChange, object: nil)
     }
 
+    /// Each view starts with its own whole document. Retire the previous
+    /// generation before closing it, including callbacks already on main.
+    private func read(_ wanted: VigilWire.DirectoryView) {
+        guard wanted != view else { return }
+        view = wanted
+        followIDs.removeAll()
+        for fd in following.values { shutdown(fd, SHUT_RDWR) }
+        following.removeAll()
+        for host in hosts { follow(host.device) }
+    }
+
     /// A Mac's directory, followed through the hub: each step a line.
     private func follow(_ device: String) {
         guard !stopped, following[device] == nil, host(device) != nil else { return }
         let fd: Int32
-        do { fd = try Self.hub.request(.directory(of: device)) } catch {
+        do { fd = try Self.hub.request(.directory(of: device, view: view)) } catch {
             return failed(device, "\(error)")
         }
         let generation = UUID()
@@ -487,26 +502,15 @@ final class VigilRemote: ObservableObject {
         switch step.step {
         case .open: remoteLog.info("following", ["host": host(device)?.name ?? device])
         case .current:
-            if host(device)?.error != nil, let held = receivedDirectories[device] { apply(device, held) }
+            if host(device)?.error != nil, let held = host(device)?.directory { apply(device, held) }
         case .directory: if let directory = step.directory { apply(device, directory) }
-        // The panes that moved, onto the directory held (it is whole: a
-        // follower always gets a whole document first).
-        // Only the panes named are projected and compared: a pane's screen
-        // receipt moves several times a second, and projecting a whole
-        // directory for each was the cost of following a busy host.
         case .changes:
             guard let changes = step.changes, let index = hosts.firstIndex(where: { $0.device == device }),
                   var dir = hosts[index].directory else { return }
-            _ = receivedDirectories[device]?.take(changes)
-            var moved = hosts[index].error != nil
             for (pane, facts) in changes.panes {
-                let projected = facts.projected
-                if dir.panes[pane] != projected {
-                    dir.panes[pane] = projected
-                    moved = true
-                }
+                dir.panes[pane] = updated(facts, over: dir.panes[pane])
             }
-            if moved { landed(index, dir) }
+            landed(index, dir)
         case .withheld:
             guard let i = hosts.firstIndex(where: { $0.device == device }) else { return }
             hosts[i].withheld = true
@@ -557,12 +561,28 @@ final class VigilRemote: ObservableObject {
         return (device, session)
     }
 
+    /// Attention updates just these fields. Keep the last known row for
+    /// an away Mac, but never carry it across a pane removal or a re-pair.
+    private func updated(_ facts: Directory.Facts, over previous: Directory.Facts?) -> Directory.Facts {
+        guard view == .attention, var row = previous else { return facts }
+        row.alive = facts.alive
+        row.state = facts.state
+        row.stateRevision = facts.stateRevision
+        row.seen = facts.seen
+        row.since = facts.since
+        return row
+    }
+
     /// One directory landed: the Mac's rows follow, with a receipt only
     /// when something changed.
     private func apply(_ device: String, _ received: Directory) {
         guard let index = hosts.firstIndex(where: { $0.device == device }) else { return }
-        receivedDirectories[device] = received
-        let dir = received.projected
+        var dir = received
+        if view == .attention, let previous = hosts[index].directory {
+            for (pane, facts) in received.panes {
+                dir.panes[pane] = updated(facts, over: previous.panes[pane])
+            }
+        }
         guard hosts[index].directory != dir || hosts[index].error != nil else { return }
         landed(index, dir)
     }
