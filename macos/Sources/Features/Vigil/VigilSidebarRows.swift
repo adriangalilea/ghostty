@@ -562,7 +562,7 @@ final class SidebarBuilder: @unchecked Sendable {
         conflicts = conflicts.filter { present.contains("state/\($0.key).conflict") }
         // A move under way, on the row of what moves, wherever it is asked
         // and wherever it goes.
-        return (rows + Self.remoteRows(input.remotes)).map { row in
+        return (rows + remoteRows(input.remotes)).map { row in
             var row = row
             let home = VigilRemote.split(row.id)
             row.moving = VigilWorkspaces.moveNote(home: home?.device, workspace: home?.name ?? row.id,
@@ -571,11 +571,24 @@ final class SidebarBuilder: @unchecked Sendable {
         }
     }
 
-    /// The sidebar's rows for every remote Mac, built like this Mac's:
-    /// session → tabs → panes, program and state by the rules every row
-    /// follows (`Program`, `AgentState`). Everything captured (no local
-    /// views exist), row ids namespaced by the Mac.
-    static func remoteRows(_ remotes: [SidebarInputs.Remote]) -> [VigilWorkspaces.SidebarWorkspaceRow] {
+    /// All inputs to one remote row. Its cache key includes the Mac.
+    private struct RemotePane: Equatable {
+        let pane: Registry.Pane
+        let facts: Directory.Facts?
+        let home: String?
+        let answering: Bool
+        let dock: Bool
+        let continuation: Registry.OfflineContinuation?
+    }
+
+    private typealias CachedPane = (input: RemotePane, row: VigilWorkspaces.SidebarPane)
+    private var remotePanes: [String: CachedPane] = [:]
+
+    // Compare the actual inputs, not just the most recent delta. Several
+    // deltas or a whole directory may have arrived while no window was up.
+    func remoteRows(_ remotes: [SidebarInputs.Remote]) -> [VigilWorkspaces.SidebarWorkspaceRow] {
+        var next: [String: CachedPane] = [:]
+        defer { remotePanes = next }
         var rows: [VigilWorkspaces.SidebarWorkspaceRow] = []
         for host in remotes {
             guard let dir = host.directory else {
@@ -583,18 +596,6 @@ final class SidebarBuilder: @unchecked Sendable {
                     id: VigilRemote.compositeId(host.device, ""), emoji: nil, label: "…",
                     stateTag: "remote", attention: .none, states: [], tabs: [], host: host.header))
                 continue
-            }
-            // A pane's name among its tab's (`Directory.title(of:)`): the
-            // first live tab that lists it names it, worked out once per tab.
-            var paneTitles: [String: String] = [:]
-            for workspace in dir.live {
-                for tab in workspace.tabs ?? [] {
-                    let members = tab.members
-                    let names = Directory.titles(of: members, facts: dir.panes, home: dir.home)
-                    for (index, member) in members.enumerated() where paneTitles[member.id] == nil {
-                        paneTitles[member.id] = names[index]
-                    }
-                }
             }
             // An away Mac's workspaces by what last mattered; a live one's in
             // its own order.
@@ -615,14 +616,22 @@ final class SidebarBuilder: @unchecked Sendable {
                     guard !all.isEmpty else { continue }
                     let panes = all.enumerated().map { offset, pane -> VigilWorkspaces.SidebarPane in
                         let truth = dir.panes[pane.id]
+                        let id = VigilRemote.compositeId(host.device, pane.id)
+                        let input = RemotePane(pane: pane, facts: truth, home: dir.home,
+                                               answering: host.answering, dock: offset >= tab.panes.count,
+                                               continuation: session.offlineContinuations?[pane.id])
+                        if let held = remotePanes[id], held.input == input {
+                            next[id] = held
+                            return held.row
+                        }
                         let meaning = truth?.meaning
-                        return .init(
-                            id: VigilRemote.compositeId(host.device, pane.id),
+                        let row = VigilWorkspaces.SidebarPane(
+                            id: id,
                             paneId: nil,
-                            title: paneTitles[pane.id] ?? pane.ownName(truth, home: dir.home),
+                            title: dir.title(of: pane),
                             program: truth?.program,
                             state: truth?.shown,
-                            isDock: offset >= tab.panes.count,
+                            isDock: input.dock,
                             emoji: pane.emoji,
                             // Another Mac looking at a remote pane is this
                             // one (two Macs): only the phone is news.
@@ -640,11 +649,13 @@ final class SidebarBuilder: @unchecked Sendable {
                             member: meaning?.member,
                             background: meaning?.background,
                             ended: truth?.abnormalEnd,
-                            problems: (truth?.liveProblems ?? []) + [session.offlineContinuations?[pane.id]?.problem].compactMap { $0 },
+                            problems: (truth?.liveProblems ?? []) + [input.continuation?.problem].compactMap { $0 },
                             parking: truth?.glance?.parking, parkPolicy: truth?.glance?.parkPolicy,
                             restart: truth?.problemGlance?.restart,
                             resume: truth?.problemGlance?.resume,
                             conflict: truth?.conflict)
+                        next[id] = (input, row)
+                        return row
                     }
                     let anchor = all.first.map { VigilRemote.compositeId(host.device, $0.id) }
                     tabs.append(.init(
