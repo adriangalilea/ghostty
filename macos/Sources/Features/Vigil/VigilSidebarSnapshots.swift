@@ -18,6 +18,7 @@ final class VigilSidebarSnapshots {
     @Published private(set) var visible = false
     private var asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
     private var checking = false
+    private var firstCheck = true
     private var discardedThrough: UInt64 = 0
 
     private init() {
@@ -50,6 +51,10 @@ final class VigilSidebarSnapshots {
         DispatchQueue.main.async { [self] in
             checking = false
             let seen = hasReader
+            if firstCheck || seen != visible {
+                firstCheck = false
+                sidebarLog.info("visibility", ["hasReader": seen, "asleep": asleep])
+            }
             if seen != visible {
                 visible = seen
                 if !seen {
