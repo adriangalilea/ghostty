@@ -138,6 +138,12 @@ extension VigilWorkspaces {
         }
     }
 
+    func signInBeside(_ home: RowHome, pane anchor: String, command: String, in host: TerminalController?) {
+        born(home, failing: "Could not open a sign-in pane", in: host) {
+            .birth(in: home.workspace, revision: $0, anchor: anchor, split: "right", command: command)
+        }
+    }
+
     /// A fork of the conversation the pane `anchor` holds, in a pane of its
     /// own: a split to its right (`beside`), or a tab after its tab. The
     /// original goes on; its home starts the fork from its own record.

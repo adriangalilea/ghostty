@@ -394,7 +394,12 @@ struct TreeNodeView: View {
             PaneAccountLabel(account: account, read: readAccounts(account.key)) {
                 PaneAccountCard(account: account, read: readAccounts(account.key),
                                 request: { try await model.restart(pane, request: Restart($0)) },
-                                openPane: { PaneAccountCards.shared.open = nil; model.opening = pane })
+                                openPane: { PaneAccountCards.shared.open = nil; model.opening = pane },
+                                signIn: { line in
+                                    model.begin(.split(beside: pane.pane, direction: "right", command: line), on: pane.host) {
+                                        model.opening = $0
+                                    }
+                                })
             }
             .font(.caption)
         } else if let status = PaneSwitchLabel.shows(node.glance?.resume) {

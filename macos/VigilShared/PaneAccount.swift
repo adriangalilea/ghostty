@@ -175,7 +175,7 @@ struct PaneAccount: Equatable {
     /// A turn runs: a switch waits for its end unless asked for now.
     let busy: Bool
 
-    var router: String { agent == "codex" ? "cx" : "c" }
+    var router: String { ResumeLine.router(agent) }
     var agentName: String { Restart.agentName(agent) }
     /// A switch under way: kept for the turn's end, ending, reopening.
     var switching: Restart.Status? { resume.flatMap { $0.phase.over ? nil : $0 } }
@@ -199,7 +199,7 @@ struct PaneAccount: Equatable {
         if block != nil { return .out }
         guard let accounts, let account = accounts.account(profile) else { return .plain }
         if account.login.state == .loggedOut || accounts.route(for: menu?.model)?.spent.contains(profile) == true { return .out }
-        if nearest(account, now: now) != nil { return .near }
+        if account.duplicates?.isEmpty == false || nearest(account, now: now) != nil { return .near }
         return .plain
     }
 
@@ -391,6 +391,7 @@ struct PaneAccountCard: View {
     let read: VigilAccountFacts.Ask
     let request: (Restart.Intent) async throws -> Restart.Answer
     let openPane: (() -> Void)?
+    let signIn: (String) -> Void
     @ObservedObject private var store = VigilAccountFacts.shared
     /// The last command sent from this card and what came of it.
     @State private var sent: (request: Restart, answer: Restart.Answer?)?
@@ -415,6 +416,7 @@ struct PaneAccountCard: View {
                 AccountRow(account: mine.account, current: true, pick: mine.pick, spent: mine.spent,
                            router: account.router, now: now, cached: cached,
                            model: account.menu?.model, modelName: account.modelName)
+                loginWarning(mine.account)
                 // The label's colour, said: which window, for which model.
                 if let why = account.why(reading?.facts, now: now) {
                     Text(why.said).inkText(.caption).foregroundStyle(why.tone.color)
@@ -495,20 +497,35 @@ struct PaneAccountCard: View {
         }
     }
 
-    /// Another account: the whole row is the press that continues there.
-    /// One that cannot take a turn stays readable, its state saying why,
-    /// and offers nothing to press.
-    private func other(_ line: PaneAccount.Line, now: Date, cached: Bool) -> some View {
+    @ViewBuilder private func loginWarning(_ profile: AgentAccounts.Account) -> some View {
+        if let others = profile.duplicates, !others.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: .inkGap) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(InkTone.warn.color)
+                Text("Signed into the same account as \(others.formatted()). To use another account here, sign in again.").inkText(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let line = ResumeLine.signIn(account.agent, profile: profile.name) {
+                    Button("Sign In…") {
+                        PaneAccountCards.shared.open = nil
+                        signIn(line)
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Use another account for \(profile.name) in a new pane")
+                }
+            }
+        }
+    }
+
+    /// A sign-in belongs to its profile even when switching to it is unavailable.
+    @ViewBuilder private func other(_ line: PaneAccount.Line, now: Date, cached: Bool) -> some View {
         let name = line.account.name
-        return AccountChoice(usable: line.usable, choose: {
+        AccountChoice(usable: line.usable, choose: {
             send(account.selection(name, login: line.account.account).map { .resume($0) })
         }) {
             AccountRow(account: line.account, current: false, pick: line.pick, spent: line.spent,
                        router: account.router, now: now, cached: cached,
                        model: account.menu?.model, modelName: account.modelName, compact: true)
-            if line.sameLogin {
-                Text("Same login as \(account.profile)").inkText(.caption)
-            } else if line.usable {
+            if line.usable {
                 HStack(alignment: .firstTextBaseline) {
                     Text(account.busy ? "Continue here after this turn" : "Continue here")
                         .inkText(.caption).foregroundStyle(Color.accentColor)
@@ -526,6 +543,8 @@ struct PaneAccountCard: View {
                 .controlSize(.small)
             }
         }
+        // Keep Sign In outside the row’s Continue button.
+        loginWarning(line.account)
     }
 
     @ViewBuilder private var answerLine: some View {

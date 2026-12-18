@@ -1343,7 +1343,8 @@ struct VigilSidebarView: View {
             PaneAccountLabel(account: account, read: accountsAsk(account.key)) {
                 PaneAccountCard(account: account, read: accountsAsk(account.key),
                                 request: { try await VigilWorkspaces.shared.restartAgent(pane: there, device: home.device, request: Restart($0)) },
-                                openPane: { PaneAccountCards.shared.open = nil; visitPane(pane) })
+                                openPane: { PaneAccountCards.shared.open = nil; visitPane(pane) },
+                                signIn: { VigilWorkspaces.shared.signInBeside(home, pane: there, command: $0, in: model.hostController) })
             }
             .font(.system(size: 9 * scale))
         } else if let status = PaneSwitchLabel.shows(pane.resume) {

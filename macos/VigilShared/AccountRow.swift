@@ -24,8 +24,7 @@ struct AccountRow: View {
     var model: String? = nil
     var modelName: String? = nil
     var showsIdentity = true
-    /// One of several to choose from: its login's email and check time are
-    /// left to the pane's own account above it.
+    /// Only the pane's own account shows the time its login was checked.
     var compact = false
     @InkMetrics private var metrics
 
@@ -52,8 +51,8 @@ struct AccountRow: View {
                 }
             }
             // Whose login it is, so the name is never taken for the account.
+            if let email = account.email { Text(email).inkText(.caption) }
             if !compact {
-                if let email = account.email { Text(email).inkText(.caption) }
                 if let checked = account.login.checkedAt {
                     Text("Login checked \(Self.age(checked, now: now))\(stale ? " · cached" : "")").inkText(.caption)
                 } else {
