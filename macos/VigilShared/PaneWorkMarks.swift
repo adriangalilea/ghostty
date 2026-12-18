@@ -252,11 +252,13 @@ struct PaneProblemsMark: View {
         if let r = feedback.receipt(item) {
             var actions = [NoticeAct]()
             if let confirmed = r.confirm {
-                actions.append(NoticeAct("Restart and drop the draft") {
+                actions.append(NoticeAct(confirmed.confirmationLabel(draft: r.preview)) {
                     feedback.perform(confirmed, for: item, progress: "Restarting…")
                 })
             }
-            actions.append(NoticeAct(r.confirm == nil ? "Done" : "Cancel") { feedback.forget(item.operationID) })
+            if r.confirm == nil || r.preview != nil {
+                actions.append(NoticeAct(r.confirm == nil ? "Done" : "Cancel") { feedback.forget(item.operationID) })
+            }
             return Offered(feedback: (r.status, actions + alongside))
         }
         let failure = item.subject.status?.phase.needsPerson == true ? item.restartMessage : nil

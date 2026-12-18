@@ -14,16 +14,20 @@ extension Restart {
 /// draft decision. Progress and the outcome stay on the broker's ticket.
 struct RestartNotice {
     let message: String
-    let proceed: (() -> Void)?
+    let proceed: (label: String, hasDraft: Bool, perform: () -> Void)?
+    var title: String {
+        guard let proceed else { return "Couldn’t restart" }
+        return proceed.hasDraft ? "Unsent draft" : proceed.label + "?"
+    }
 }
 
 extension View {
     func restartNotice(_ notice: Binding<RestartNotice?>) -> some View {
-        alert(notice.wrappedValue?.proceed == nil ? "Couldn’t restart" : "Unsent draft", isPresented: Binding(
+        alert(notice.wrappedValue?.title ?? "", isPresented: Binding(
             get: { notice.wrappedValue != nil }, set: { if !$0 { notice.wrappedValue = nil } }
         ), presenting: notice.wrappedValue) { item in
             if let proceed = item.proceed {
-                Button("Restart and drop the draft", role: .destructive, action: proceed)
+                Button(proceed.label, role: proceed.hasDraft ? .destructive : nil, action: proceed.perform)
                 Button("Cancel", role: .cancel) {}
             } else {
                 Button("OK", role: .cancel) {}
@@ -51,8 +55,9 @@ struct PaneRestartMenu: View {
                 let answer = try await request(intent)
                 guard answer.outcome == .refused else { return }
                 let message = [answer.said, answer.draft].compactMap { $0 }.joined(separator: "\n\n")
-                let proceed: (() -> Void)? = Restart(intent).confirmingDrop(answer).map { next in { send(next) } }
-                notice = RestartNotice(message: message, proceed: proceed)
+                notice = RestartNotice(message: message, proceed: Restart(intent).confirmingDrop(answer).map { next in
+                    (next.confirmationLabel(draft: answer.draft), answer.draft != nil, { send(next) })
+                })
             } catch {
                 notice = RestartNotice(message: error.localizedDescription, proceed: nil)
             }
@@ -433,10 +438,18 @@ struct PaneAccountCard: View {
     @ViewBuilder private var answerLine: some View {
         if let answer = sent?.answer {
             if let confirmed = sent?.request.confirmingDrop(answer) {
-                Text(answer.said).inkText(.caption)
-                if let preview = answer.draft { Text(preview).textSelection(.enabled).lineLimit(5) }
-                Button("Restart and drop the draft", role: .destructive) { send(confirmed) }
-                Button("Cancel") { sent = nil }
+                let action = confirmed.confirmationLabel(draft: answer.draft)
+                if let preview = answer.draft {
+                    Text(answer.said).inkText(.caption)
+                    Text(preview).textSelection(.enabled).lineLimit(5)
+                    Button(action, role: .destructive) { send(confirmed) }
+                    Button("Cancel") { sent = nil }
+                } else {
+                    HStack {
+                        Text(answer.said).inkText(.caption)
+                        Button(action) { send(confirmed) }.controlSize(.small)
+                    }
+                }
             } else if answer.outcome == .refused {
                 Text("Not done: " + answer.said).inkText(.caption).foregroundStyle(InkTone.bad.color)
             }
