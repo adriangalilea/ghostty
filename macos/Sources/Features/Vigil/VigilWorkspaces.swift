@@ -125,11 +125,15 @@ class VigilWorkspaces {
             self.bornUnseen = self.bornUnseen.filter { snapshot.files["panes/\($0).pid"] == nil }
             // What each pane's state became, as this thread took it: a dot
             // that lags its file is read here, never guessed (2026-10-30).
+            // `age`: how long the file had stood when this thread took it,
+            // the lag of everything before here (the write's event, the
+            // read, this thread's queue).
             for key in snapshot.changedFiles where key.hasSuffix(".state") {
                 guard let file = snapshot.files[key] else { continue }
                 factsLog.info("state taken", ["pane": String(key.dropFirst("state/".count).dropLast(".state".count)),
                                                 "state": file.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                "revision": snapshot.revision])
+                                                "revision": snapshot.revision,
+                                                "age": Duration.seconds(Date().timeIntervalSince(file.since))])
             }
             // A daemon's word on how its program ended, new or changed.
             let ends = snapshot.changedFiles.compactMap { key -> String? in

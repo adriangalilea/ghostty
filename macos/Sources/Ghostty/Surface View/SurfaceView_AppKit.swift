@@ -432,6 +432,19 @@ extension Ghostty {
         func vigilSetViewportSize(_ size: CGSize) {
             guard size != vigilViewportSize else { return }
             let first = vigilViewportSize.width <= 0 || vigilViewportSize.height <= 0
+            // What moved a pane's viewport when no person dragged anything:
+            // its window (the content size moves with it) or something
+            // inside the window (the content size stands). The attach's
+            // own `size … sent: grid` line names the grid and not the cause.
+            if vigilAttachId != nil, window?.inLiveResize != true {
+                sizeLog.info("viewport", [
+                    "pane": vigilAttachId, "host": vigilHost,
+                    "from": "\(Int(vigilViewportSize.width))x\(Int(vigilViewportSize.height))",
+                    "to": "\(Int(size.width))x\(Int(size.height))",
+                    "content": (window?.contentView?.frame.size).map { "\(Int($0.width))x\(Int($0.height))" },
+                    "owns": vigilWantsSize,
+                ])
+            }
             vigilViewportSize = size
             guard size.width > 0, size.height > 0 else { return }
             if vigilWantsSize { sizeDidChange(size) }

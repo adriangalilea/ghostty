@@ -241,6 +241,8 @@ final class VigilSidebarModel: ObservableObject {
     /// The built rows this bar shows (`SidebarBuilt.revision`); 0 when its
     /// rows are not built ones (a drag's preview reordered them).
     private var appliedRevision: UInt64 = 0
+    /// The built rows last said to be held back by a drag or a menu.
+    private var heldRevision: UInt64 = 0
     /// A committed drag's preview stands until rows read after the commit
     /// land (`VigilSidebarSnapshots.captures` at the commit).
     private var previewUntil: UInt64?
@@ -402,7 +404,18 @@ final class VigilSidebarModel: ObservableObject {
     /// Built rows land (`VigilSidebarSnapshots`): this bar shows them,
     /// unless a drag owns the order.
     private func apply(_ built: SidebarBuilt) {
-        guard VigilSidebarSnapshots.shared.visible, draggingItem == nil, menusTracking == 0 else { return }
+        guard VigilSidebarSnapshots.shared.visible else { return }
+        guard draggingItem == nil, menusTracking == 0 else {
+            // This bar keeps what it draws while a drag or a menu holds it:
+            // said once per build it did not take, so a dot that stands
+            // while its state moved names the hold.
+            if built.revision != appliedRevision, built.revision != heldRevision {
+                heldRevision = built.revision
+                sidebarLog.info("rows held", ["window": hostController?.window?.windowNumber, "revision": built.revision,
+                                               "drag": draggingItem != nil, "menus": menusTracking])
+            }
+            return
+        }
         if let held = previewUntil {
             guard built.capture > held else { return }
             previewUntil = nil
@@ -414,10 +427,13 @@ final class VigilSidebarModel: ObservableObject {
         // Each dot that moves, as this sidebar draws it: with the facts'
         // own "state taken" line, a dot that lags its file names the
         // step it lagged in (2026-10-30, two dots stale for minutes).
+        // Every window has a bar of its own: `window` says which one drew
+        // it, `capture` the read its rows were built from.
         let before = Dictionary(rows.flatMap(\.tabs).flatMap(\.panes).map { ($0.id, $0.state) }, uniquingKeysWith: { a, _ in a })
         for pane in fresh.flatMap(\.tabs).flatMap(\.panes) where before[pane.id].map({ $0 != pane.state }) ?? false {
             sidebarLog.info("dot", ["pane": pane.id, "was": before[pane.id]??.rawValue ?? "none",
-                                     "now": pane.state?.rawValue ?? "none"])
+                                     "now": pane.state?.rawValue ?? "none",
+                                     "window": hostController?.window?.windowNumber, "capture": built.capture])
         }
         writerProblems = built.writerProblems
         rows = fresh
