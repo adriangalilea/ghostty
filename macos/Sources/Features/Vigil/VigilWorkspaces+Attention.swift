@@ -214,37 +214,63 @@ extension VigilWorkspaces {
 
     /// The content receipt: the daemon publishes the FNV-1a of its
     /// viewport's plain text (`<pane>.screen`); this surface hashes its
-    /// own the same way. A difference counts only while the daemon's hash
-    /// held still across two ticks (a spinning TUI is not a desync); two
-    /// strikes log `!! screen mismatch` and re-sync from the daemon. The
-    /// first agreement per surface logs once, proving the mechanism.
-    /// One look at `id`'s content receipt a second from now (replacing any
-    /// pending one): a hash that held still that long is a verdict.
+    /// own the same way. A difference counts only once the daemon's hash
+    /// held still for a second (a spinning TUI is not a desync, and a view
+    /// is a few milliseconds behind its daemon's file at every repaint);
+    /// two such looks in a row log `!! screen mismatch` and re-sync from
+    /// the daemon. The first agreement per surface logs once, proving the
+    /// mechanism.
+    /// One look at this view's content receipt a second from now (replacing
+    /// its pending one): a hash that held still that long is a verdict.
     private func settleScreen(_ view: Ghostty.SurfaceView, id: String) {
-        screenSettle[id]?.cancel()
+        let key = ObjectIdentifier(view)
+        screenSettle[key]?.cancel()
         let work = DispatchWorkItem { [weak self, weak view] in
             MainActor.assumeIsolated {
-                guard let self, let view else { return }
-                self.screenSettle[id] = nil
-                guard view.surface != nil, view.vigilAttachId == id, view.vigilHost == nil else { return }
-                self.checkScreen(view, id: id)
+                guard let self else { return }
+                self.screenSettle[key] = nil
+                guard let view, view.surface != nil, view.vigilAttachId == id, view.vigilHost == nil else { return }
+                self.judgeScreen(view, id: id)
             }
         }
-        screenSettle[id] = work
+        screenSettle[key] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
+    private func daemonScreen(_ id: String) -> String? {
+        let hash = facts.files["panes/\(id).screen"]?.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hash?.isEmpty == false ? hash : nil
+    }
+
+    /// The receipt's inputs may have changed (`syncOwnerGrids` runs at every
+    /// change of any pane's files, several times a second on a busy Mac, so
+    /// two calls in a row say nothing of how long a hash stood). A hash that
+    /// moved starts its second over; one that stands and still owes a
+    /// verdict keeps the look already pending, or asks for one. The verdict
+    /// itself is the settled look's alone (`judgeScreen`).
     private func checkScreen(_ view: Ghostty.SurfaceView, id: String) {
-        guard let surface = view.surface,
-              let daemon = facts.files["panes/\(id).screen"]?.text
-                .trimmingCharacters(in: .whitespacesAndNewlines), !daemon.isEmpty else { return }
-        let stable = daemon == view.vigilScreenSeen
-        view.vigilScreenSeen = daemon
-        // A moving daemon hash is a moving screen: no verdict is possible, so
-        // no viewport hash is computed; it is judged once it held still for a
-        // second (the settle check below). A hash already proven equal and
-        // still published has nothing to re-prove. An idle fleet hashes nothing.
-        guard stable else { return settleScreen(view, id: id) }
+        guard view.surface != nil, let daemon = daemonScreen(id) else { return }
+        if daemon != view.vigilScreenSeen {
+            view.vigilScreenSeen = daemon
+            return settleScreen(view, id: id)
+        }
+        // A hash already proven equal and still published has nothing to
+        // re-prove, and a silenced view is looked at again only when its
+        // daemon's hash moves. An idle fleet hashes nothing.
+        let owed = view.vigilScreenStrikes != 0 || view.vigilScreenProvenHash != daemon
+        if owed, view.vigilScreenResyncs < 3, screenSettle[ObjectIdentifier(view)] == nil { settleScreen(view, id: id) }
+    }
+
+    /// The settled look: the daemon's hash as it stands a second after it
+    /// was last seen to move.
+    private func judgeScreen(_ view: Ghostty.SurfaceView, id: String) {
+        guard let surface = view.surface, let daemon = daemonScreen(id) else { return }
+        // Moved within its second: no verdict is possible, the second
+        // starts over.
+        guard daemon == view.vigilScreenSeen else {
+            view.vigilScreenSeen = daemon
+            return settleScreen(view, id: id)
+        }
         if view.vigilScreenStrikes == 0, view.vigilScreenProvenHash == daemon { return }
         // A verdict still pending (a strike, the grace after a re-sync) is
         // looked at again a second later, until proven or silenced.

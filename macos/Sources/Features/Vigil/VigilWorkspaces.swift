@@ -664,9 +664,10 @@ class VigilWorkspaces {
     /// watch on the log.
     var eventsOffset: UInt64 = 0
     var eventsWatch: DispatchSourceFileSystemObject?
-    /// The content receipt's settle checks, one pending per pane: a screen
-    /// hash is judged only after it held still (`checkScreen`).
-    var screenSettle: [String: DispatchWorkItem] = [:]
+    /// The content receipt's settle checks, one pending per view (a pane
+    /// mirrored in a second window has two): a screen hash is judged only
+    /// after it held still (`judgeScreen`).
+    var screenSettle: [ObjectIdentifier: DispatchWorkItem] = [:]
 
     /// Name of the session currently hosted by the quick terminal.
     var floatingName: String?
