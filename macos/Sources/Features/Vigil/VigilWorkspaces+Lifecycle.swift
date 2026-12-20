@@ -509,9 +509,16 @@ extension VigilWorkspaces {
         let panes = first.panes
         let firstIndex = min(first.layout?.firstLeaf ?? 0, panes.count - 1)
         guard let anchorView = surface(for: panes[firstIndex], configFor: configFor) else { return }
-        let controller = TerminalController.newWindow(ghostty, tree: SplitTree(view: anchorView), confirmUndo: false)
+        // The window is born with the tab's whole tree and keeps the frame
+        // it is shown at. Showing it lays its tree out at once: born with
+        // the anchor alone, the anchor's first viewport was the whole
+        // window, and that size reached its pty. And these views' bounds are
+        // no size for a window: a view just made has the frame every
+        // surface view is made with, an adopted one its pane's.
+        let tree = tabTree(first, anchor: anchorView, configFor: configFor) ?? SplitTree(view: anchorView)
+        let controller = TerminalController.newWindow(ghostty, tree: tree, confirmUndo: false, sizedToTree: false)
         registerMember(controller, name: name)
-        materializeSplits(controller, tab: first, configFor: configFor)
+        assertInvariants("resurrect")
         materializeDockCapture(controller, first.dock, configFor: configFor)
         // A FRESH window needs one presentation beat (a tab attached to
         // an unpresented window is born invisible); after it, the rest
@@ -595,22 +602,38 @@ extension VigilWorkspaces {
         tab: Registry.Tab,
         configFor: (Registry.Pane) -> Ghostty.SurfaceConfiguration
     ) {
-        let panes = tab.panes
-        guard panes.count > 1 else { return }
-        guard let app = ghosttyApp?.app else { viewportLog.error("splits dropped: no ghostty app"); return }
+        guard tab.panes.count > 1 else { return }
         guard let anchor = controller.surfaceTree.root?.leftmostLeaf() else {
-            viewportLog.error("splits dropped: no anchor surface", ["panes": panes.map(\.id)])
+            viewportLog.error("splits dropped: no anchor surface", ["panes": tab.panes.map(\.id)])
             return
         }
+        guard let tree = tabTree(tab, anchor: anchor, configFor: configFor) else { return }
+        controller.surfaceTree = tree
+        assertInvariants("materialize")
+    }
+
+    /// One tab's whole tree as a value, around the view of its layout's
+    /// first pane: every other pane adopted or minted, the captured ratios
+    /// kept. Nil (said in the log) when the tab has one pane or its record
+    /// does not describe a tree around that anchor. A window born with this
+    /// tree never lays its anchor out alone.
+    func tabTree(
+        _ tab: Registry.Tab,
+        anchor: Ghostty.SurfaceView,
+        configFor: (Registry.Pane) -> Ghostty.SurfaceConfiguration
+    ) -> SplitTree<Ghostty.SurfaceView>? {
+        let panes = tab.panes
+        guard panes.count > 1 else { return nil }
+        guard let app = ghosttyApp?.app else { viewportLog.error("splits dropped: no ghostty app"); return nil }
         let layout = tab.layout ?? Self.chainLayout(count: panes.count)
         let anchorIndex = layout.firstLeaf
         guard Self.leaves(layout).sorted() == Array(panes.indices) else {
             viewportLog.error("splits dropped: layout does not cover the panes", ["leaves": Self.leaves(layout), "panes": panes.count])
-            return
+            return nil
         }
         guard anchor.vigilAttachId == panes[anchorIndex].id else {
             viewportLog.error("splits dropped: anchor is not the layout's first pane", ["anchor": anchor.vigilAttachId, "first": panes[anchorIndex].id])
-            return
+            return nil
         }
         func view(_ index: Int) -> Ghostty.SurfaceView {
             if index == anchorIndex { return anchor }
@@ -631,8 +654,7 @@ extension VigilWorkspaces {
                 return .split(.init(direction: .vertical, ratio: ratio, left: build(l), right: build(r)))
             }
         }
-        controller.surfaceTree = SplitTree(root: build(layout), zoomed: nil)
-        assertInvariants("materialize")
+        return SplitTree(root: build(layout), zoomed: nil)
     }
 
     static func leaves(_ node: Registry.Layout) -> [Int] {
