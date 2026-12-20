@@ -1227,7 +1227,12 @@ class VigilWorkspaces {
         _ controller: TerminalController,
         from: SplitTree<Ghostty.SurfaceView>, to: SplitTree<Ghostty.SurfaceView>
     ) -> Bool {
-        guard treeSwaps == 0, let name = workspaceName(of: controller), workspaces[name] != nil else { return true }
+        guard treeSwaps == 0 else { return true }
+        if mirroredWorkspace(of: controller) != nil {
+            resizeMirror(controller, from: from, to: to)
+            return true
+        }
+        guard let name = workspaceName(of: controller), workspaces[name] != nil else { return true }
         return applyTreeDiff(session: name, from: from, to: to) { withTreeSwap { controller.surfaceTree = from } }
     }
 
