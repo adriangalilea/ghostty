@@ -3,9 +3,7 @@ import Attentions
 import SwiftUI
 import VigilWire
 
-/// A notice the host kept on its own surface while Authz was away
-/// (`Asks.Kept`), drawn as Authz would draw it: its "Go there" opens the
-/// pane it names, and Dismiss takes it off the host's surface.
+/// A notice kept in Vigil. Go there opens its pane. Dismiss removes the notice.
 struct VigilKeptNotice: View {
     let kept: Asks.Kept
     let chats: VigilChats

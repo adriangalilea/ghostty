@@ -59,7 +59,7 @@ final class VigilMessageStore: ObservableObject {
             },
             pressedByPerson: { Self.pressedByPerson() },
             dismiss: { kept in try await Self.dismiss(kept) }))
-        chats.changed = { [weak self] in self?.recount() }
+        chats.changed = { [weak self] in self?.updateCounts() }
         chats.heard = { [weak self] events in
             guard let self else { return }
             VigilMessageAlerts.shared.heard(events, rows: self.chats.rows)
@@ -107,9 +107,11 @@ final class VigilMessageStore: ObservableObject {
                     self.chats.take(said)
                 case .asks:
                     let now = step.asks ?? []
-                    let existing = Set(self.chats.asks.map(\.id))
+                    // Authz alone brings a relayed question forward. Open
+                    // Messages if a question becomes Vigil's to present.
+                    let existing = Set(self.chats.asks.filter(\.standalone).map(\.id))
                     self.chats.asked(now)
-                    if now.contains(where: { !existing.contains($0.id) }) {
+                    if now.contains(where: { $0.standalone && !existing.contains($0.id) }) {
                         VigilMessagesPanel.window(chat: nil, takeFocus: false)
                     }
                 case .notices:
@@ -161,7 +163,7 @@ final class VigilMessageStore: ObservableObject {
     /// `unreadCount` or `waitingCount` changed.
     static let forYouDidChange = Notification.Name("vigilMessagesForYouDidChange")
 
-    private func recount() {
+    private func updateCounts() {
         let unread = chats.unread, waiting = chats.waiting.count
         guard unread != unreadCount || waiting != waitingCount else { return }
         unreadCount = unread
@@ -525,7 +527,7 @@ private struct VigilMessagesWindow: View {
             if !chats.asks.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading) {
-                        VigilFallbackCards(chats: chats) { request in
+                        VigilQuestions(chats: chats) { request in
                             messagesLog.info("fallback card appeared", ["request": request])
                         }
                     }.padding()

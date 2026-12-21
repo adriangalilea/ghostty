@@ -108,10 +108,10 @@ class VigilStatusItem: NSObject, NSMenuDelegate {
 
     /// The eye opens when sessions want you, a message waits on your answer or
     /// an agent's message to you is unread: filled symbol + the count of
-    /// each, one mark per meaning as every row draws them (`3`, a hand with
+    /// each, one mark per meaning as every row draws them (`3`, an eye with
     /// the messages waiting on your answer, `✉2` unread). The eye is a TEMPLATE
     /// so the menu bar tints it for light/dark and the open-menu highlight;
-    /// the hand is drawn in the label colour at draw time for the same reason.
+    /// the eye is drawn in the label colour at draw time for the same reason.
     private func updateBadge() {
         let store = VigilMessageStore.shared
         let count = VigilWorkspaces.shared.pendingCount
@@ -129,9 +129,9 @@ class VigilStatusItem: NSObject, NSMenuDelegate {
         var parts: [NSAttributedString] = []
         if count > 0 { parts.append(NSAttributedString(string: "\(count)")) }
         if waiting > 0 {
-            let hand = NSMutableAttributedString(attributedString: Self.mark("hand.raised.fill", font: font))
-            hand.append(NSAttributedString(string: "\(waiting)"))
-            parts.append(hand)
+            let eye = NSMutableAttributedString(attributedString: Self.mark("eye.fill", font: font))
+            eye.append(NSAttributedString(string: "\(waiting)"))
+            parts.append(eye)
         }
         if unread > 0 { parts.append(NSAttributedString(string: "✉\u{FE0E}\(unread)")) }
         let title = NSMutableAttributedString()

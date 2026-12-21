@@ -1,6 +1,4 @@
 import AuthzEndpoint
-import AuthzGlance
-import AuthzUI
 import Ink
 import MarkdownText
 import SwiftUI
@@ -324,7 +322,7 @@ struct BurialTray: View {
         VStack(alignment: .leading, spacing: 4) {
             Label("Recently closed", systemImage: "trash").font(.caption).foregroundStyle(.secondary)
             if let error = model.burialError {
-                Text(error).font(.caption2).foregroundStyle(Hue.care)
+                Text(error).font(.caption2).foregroundStyle(Color.orange)
             }
             ForEach(model.burials) { burial in
                 HStack(spacing: 8) {
@@ -461,7 +459,7 @@ struct TreeNodeView: View {
                     }
                     if let sub = node.subtitle {
                         Text(sub).font(.caption2)
-                            .foregroundStyle(sub.hasPrefix("connecting") ? .secondary : Hue.care)
+                            .foregroundStyle(sub.hasPrefix("connecting") ? .secondary : Color.orange)
                             .lineLimit(1)
                     }
                 }
@@ -1725,7 +1723,7 @@ struct PaneScreen: View {
                         SurfaceHost(view: surfaceView, purpose: "own screen", interactive: true, visible: true) { _, _ in .own }
                     }
                 } else if let error {
-                    Text(error).foregroundStyle(Hue.care).padding()
+                    Text(error).foregroundStyle(Color.orange).padding()
                 } else {
                     ProgressView("attaching…")
                 }
@@ -2077,7 +2075,7 @@ struct ReceiptsSection: View {
         Section("Receipts") {
             ForEach(receipts.all.suffix(60).reversed()) { receipt in
                 Text(receipt.line).font(.caption2.monospaced())
-                    .foregroundStyle(receipt.level == .info ? Color.secondary : receipt.level == .warn ? Hue.care : Color.red)
+                    .foregroundStyle(receipt.level == .info ? Color.secondary : receipt.level == .warn ? Color.orange : Color.red)
             }
         }
     }

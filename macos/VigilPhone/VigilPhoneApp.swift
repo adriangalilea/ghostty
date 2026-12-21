@@ -1,5 +1,4 @@
 import AuthzClient
-import AuthzGlance
 import SwiftUI
 
 /// vigil for iPhone: a viewport onto the Macs' sessions. The terminal is
@@ -24,10 +23,7 @@ struct VigilPhoneApp: App {
                 // A terminal app is dark; never flash light chrome between
                 // a dark pane and the tree.
                 .preferredColorScheme(.dark)
-                // The app's tether node (VigilAuthz): the Macs' sessions
-                // over `vigil/1`, and an authz endpoint beside Authz for
-                // iPhone, through which an activity's question is answered.
-                // Back on screen, both pick up where they were.
+                // Reopen Vigil’s tether node when the phone becomes active.
                 .onChange(of: phase, initial: true) { _, phase in
                     switch phase {
                     case .active: VigilAuthz.shared.start()

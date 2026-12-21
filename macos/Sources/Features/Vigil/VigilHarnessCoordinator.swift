@@ -139,13 +139,13 @@ final class VigilHarnessCoordinator {
 
     /// Whether Authz carries this pane's blocker, so the summon's own
     /// `waiting` cue stays silent (one cue per moment): Authz is ready as
-    /// the broker last read its health (`AuthzStanding`; away, or vigil
+    /// the broker last read its health (`RelayHealth`; away, or vigil
     /// switched off in Authz › Apps, the Vigil app holds the ask and the cue
     /// is vigil's), and the pane is not on screen (on screen, it is answered
     /// at the pane). Authz is not yet told which panes are on screen, so it
     /// may card one in front of the person too.
     func carries(pane: String) -> Bool {
-        guard case .ready? = AuthzStanding.read() else { return false }
+        guard case .ready? = RelayHealth.read() else { return false }
         return !VigilWorkspaces.shared.paneOnAnyScreen(pane)
     }
 

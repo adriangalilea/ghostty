@@ -1588,7 +1588,6 @@ final class VigilPhone: ObservableObject {
             view.visible = ref == nil || pane == ref?.pane
         }
         if let ref { markSeen(ref) }
-        reportShown()
         // Back on the tree: rows re-report their frames within a frame
         // (the stack's pop lays the list out after this); a surface no
         // visible row wants by then ends. Deferred, never at the pop
@@ -1630,33 +1629,7 @@ final class VigilPhone: ObservableObject {
         guard self.active != active else { return }
         self.active = active
         receipts.info("scene", active ? "active" : "not active")
-        reportShown()
         if active { allocatePreviews() }
-    }
-
-    /// What its Mac's authz was last told this phone shows: (home, pane).
-    private var shownAt: (home: String, pane: String)?
-
-    /// The pane presented while the app is in front is in front of you:
-    /// its Mac's authz is told (`Presence.showing`), so its questions are
-    /// answered at the pane here, nothing pops up elsewhere and no phone
-    /// rings for them; leaving it (the tree, another pane, the app) says so.
-    private func reportShown() {
-        let runtime = VigilAuthz.shared.runtime
-        let now: (home: String, pane: String)? = presenting.flatMap { ref in
-            guard active, let home = runtime.macs.first(where: { $0.id == ref.host.id }).flatMap({ mac -> String? in
-                if case .answering(let homeID, _) = mac.state { homeID } else { nil }
-            }) else { return nil }
-            return (home, ref.pane)
-        }
-        guard now?.home != shownAt?.home || now?.pane != shownAt?.pane else { return }
-        let before = shownAt
-        shownAt = now
-        Task {
-            if let before, before.home != now?.home { await runtime.shows(context: nil, home: before.home) }
-            if let now { await runtime.shows(context: now.pane, home: now.home) }
-        }
-        receipts.info("authz", "shows", ["pane": now?.pane ?? "nothing"])
     }
 
     /// A pane shown full screen here was seen: the fact belongs to ITS Mac

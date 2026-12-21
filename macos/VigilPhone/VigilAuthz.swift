@@ -1,16 +1,13 @@
 import AuthzEndpoint
-import AuthzGlance
+import AuthzClient
 import Log
 import UIKit
 import UserNotifications
 import VigilActivity
 import VigilWire
 
-/// vigil for iPhone as an authz endpoint ("vigil on <phone>"), beside Authz
-/// for iPhone on the same device. It presents only what it owns, and it
-/// owns no context: every question is Authz's to present, on every device
-/// (authz.space README "Owned contexts: one presenter per device"). A
-/// question a Mac's activity shows is answered through this endpoint.
+/// Vigil uses the endpoint for pairing, tether and push registration.
+/// Authz handles its own questions and notifications.
 @MainActor final class VigilAuthz {
     static let shared = VigilAuthz()
 
@@ -51,35 +48,6 @@ import VigilWire
         }
     }
 
-    /// An answer given under a question's notification (Allow, Deny, a typed
-    /// reply): answered by the runtime; what happened is a receipt (an answer
-    /// that failed becomes a notification saying so).
-    func answer(_ target: (id: String, home: String), _ decision: AskAnswer, shown: String) async {
-        switch await runtime.answer(target, decision) {
-        case .answered:
-            VigilPhone.shared.receipts.info(
-                "authz", "answered", ["request": String(target.id.prefix(8)), "action": decision.action ?? "answers"])
-        case .alreadySettled, .gone:
-            VigilPhone.shared.receipts.info("authz", "no longer waits", ["request": String(target.id.prefix(8))])
-        case .failed(let why):
-            VigilPhone.shared.receipts.error("authz", "not answered", ["request": String(target.id.prefix(8)), "why": "\(why)"])
-            let content = UNMutableNotificationContent()
-            content.title = "Not answered"
-            content.body = "\(why) Open vigil to answer it: \(shown)"
-            try? await UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: "failed-\(target.id)", content: content, trigger: nil))
-        }
-    }
-
-    /// A tapped question: the pane that asks, once its home's view is current.
-    func open(_ target: (id: String, home: String)) async {
-        await runtime.start()
-        guard case .waiting(let snapshot)? = await runtime.readStanding(target, within: .seconds(5)) else {
-            return VigilPhone.shared.receipts.info("authz", "no longer waits", ["request": String(target.id.prefix(8))])
-        }
-        VigilPhone.shared.openPane(snapshot.request.context)
-    }
-
     /// This build's APNs environment (its entitlement: development), for
     /// every token it hands out.
     static let apns: PushRoute.Environment = .sandbox
@@ -96,16 +64,11 @@ import VigilWire
     }
 }
 
-/// The app delegate: APNs answers here (a SwiftUI app has no other door),
-/// and so do the notifications of a pane's questions (the
-/// extension opened their sealed notes, `RequestNotification`).
+/// Receives Vigil's turn notifications and standalone activity actions.
 final class VigilAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        UNUserNotificationCenter.current().setNotificationCategories(
-            RequestNotification.categories.union(TurnNotification.categories))
-        // A Live Activity's Allow/Deny runs here, in the app's process: the
-        // ask its Mac's surface holds, answered there through its hub.
+        UNUserNotificationCenter.current().setNotificationCategories(TurnNotification.categories)
         AnswerIntent.answer = { device, request, action, _ in
             await VigilAuthz.shared.runtime.start()
             await VigilPhone.shared.answerFromActivity(device: device, request: request, action: action)
@@ -122,19 +85,6 @@ final class VigilAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         Task { @MainActor in VigilPhone.shared.receipts.error("authz", "apns registration failed", ["err": error]) }
     }
 
-    /// A question answered, withdrawn or expired elsewhere: its
-    /// notification goes. The completion form, run where UIKit calls it
-    /// (main) and finished there: the payload is not Sendable, so it never
-    /// crosses to another actor, as the async form would make it.
-    nonisolated func application(
-        _ application: UIApplication, didReceiveRemoteNotification info: [AnyHashable: Any],
-        fetchCompletionHandler completion: @escaping (UIBackgroundFetchResult) -> Void
-    ) {
-        guard let id = RequestNotification.retraction(info) else { return completion(.noData) }
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
-        completion(.newData)
-    }
-
     /// Open, the app is the surface: the notification only joins the list.
     /// (Completion-handler forms completed on main: UIKit asserts otherwise.)
     nonisolated func userNotificationCenter(
@@ -144,8 +94,6 @@ final class VigilAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         DispatchQueue.main.async { completion([.list]) }
     }
 
-    /// An answer under it (Allow, Deny, a typed reply) answers from here; a
-    /// tap opens the pane that asks.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completion: @escaping @Sendable () -> Void
@@ -163,17 +111,6 @@ final class VigilAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
             }
             return
         }
-        let chosen = RequestNotification.read(response)
-        Task { @MainActor in
-            if let target = chosen.target {
-                if let answer = chosen.answer {
-                    // Named as its notification named it, should the answer fail.
-                    await VigilAuthz.shared.answer(target, answer, shown: response.notification.request.content.body)
-                } else {
-                    await VigilAuthz.shared.open(target)
-                }
-            }
-            completion()
-        }
+        completion()
     }
 }

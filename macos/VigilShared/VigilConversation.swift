@@ -1,4 +1,3 @@
-import enum AuthzGlance.Hue
 import GitViews
 import Ink
 import Log
@@ -683,7 +682,7 @@ struct ConversationView: View {
         .overlay(alignment: .top) {
             if let why = conversation.waiting {
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.arrow.triangle.2.circlepath").foregroundStyle(Hue.care)
+                    Image(systemName: "exclamationmark.arrow.triangle.2.circlepath").foregroundStyle(Color.orange)
                     Text("Not updating: \(why)").font(.footnote).lineLimit(2)
                     Spacer(minLength: 4)
                     Button("Terminal", action: showTerminal).buttonStyle(.ink)
@@ -992,7 +991,7 @@ private struct Composer: View {
         VStack(alignment: .leading, spacing: 6) {
             if let failed = conversation.reply?.failed {
                 Label("Not sent: \(failed)", systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(Hue.care)
+                    .font(.footnote).foregroundStyle(Color.orange)
             }
             // A dialog stands in its terminal that no request here names (a
             // chooser, a consent): it is answered there, on the person's press.
@@ -1041,7 +1040,7 @@ private struct Composer: View {
                 Button(action: submit) {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
                 }
-                .tint(Hue.allows)
+                .tint(Color.accentColor)
                 .disabled(refusal != nil || sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel("Send")
             }
@@ -1261,8 +1260,8 @@ private struct StatusMark: View {
         Group {
             switch (result?.status, pending) {
             case (.ok?, _): Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Done")
-            case (.failed?, _): Label("Failed", systemImage: "xmark").foregroundStyle(Hue.care)
-            case (.rejected?, _): Label("Refused", systemImage: "hand.raised").foregroundStyle(.secondary)
+            case (.failed?, _): Label("Failed", systemImage: "xmark").foregroundStyle(Color.orange)
+            case (.rejected?, _): Label("Refused", systemImage: "xmark.circle").foregroundStyle(.secondary)
             case (.interrupted?, _): Label("Interrupted", systemImage: "stop").foregroundStyle(.secondary)
             case (nil, .waiting?): Label("Waiting for you", systemImage: AgentState.blocked.symbol).foregroundStyle(AgentState.blocked.tint)
             case (nil, .running?):
@@ -1295,7 +1294,7 @@ private struct TaskMark: View {
                 }
                 .foregroundStyle(.secondary)
             case .completed?: Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Done")
-            case .failed?: Label(task?.exitCode.map { "Failed (exit \($0))" } ?? "Failed", systemImage: "xmark").foregroundStyle(Hue.care)
+            case .failed?: Label(task?.exitCode.map { "Failed (exit \($0))" } ?? "Failed", systemImage: "xmark").foregroundStyle(Color.orange)
             case .killed?, .stopped?: Label("Stopped", systemImage: "stop").foregroundStyle(.secondary)
             case .ended?: Text("Ended").foregroundStyle(.secondary)
             case nil: Text("Started").foregroundStyle(.tertiary)
@@ -1519,7 +1518,7 @@ private struct EventRow: View {
         case .failure(let clip):
             Label { Text(clip.text) } icon: { Image(systemName: "exclamationmark.triangle") }
                 .font(.footnote)
-                .foregroundStyle(Hue.care)
+                .foregroundStyle(Color.orange)
         case .turnEnded(let milliseconds):
             Divided(text: ["Turn took \(Duration.milliseconds(milliseconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow)))",
                            time.map { "ended \($0)" }].compactMap { $0 }.joined(separator: " · "))
@@ -1614,7 +1613,7 @@ private struct BackgroundLine: View {
             }
             Spacer(minLength: 6)
             Text(status).font(.caption.monospacedDigit())
-                .foregroundStyle(task.state == .failed ? AnyShapeStyle(Hue.care) : AnyShapeStyle(.secondary))
+                .foregroundStyle(task.state == .failed ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
                 .lineLimit(1)
                 .layoutPriority(1)
         }
@@ -1745,7 +1744,7 @@ private struct LimitMeter: View {
             Capsule().fill(.primary.opacity(0.12))
                 .frame(width: 36, height: 4)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(limit.used >= 80 ? AnyShapeStyle(Hue.care) : AnyShapeStyle(.secondary))
+                    Capsule().fill(limit.used >= 80 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
                         .frame(width: 36 * fill, height: 4)
                 }
             Text("\(limit.used)%").monospacedDigit().foregroundStyle(.secondary)
@@ -1776,7 +1775,7 @@ struct ContextMeter: View {
             Capsule().fill(.primary.opacity(0.12))
                 .frame(width: 56, height: 4)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(percent >= 70 ? AnyShapeStyle(Hue.care) : AnyShapeStyle(.secondary)).frame(width: 56 * fill, height: 4)
+                    Capsule().fill(percent >= 70 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary)).frame(width: 56 * fill, height: 4)
                 }
             Text("\(percent)%").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
         }

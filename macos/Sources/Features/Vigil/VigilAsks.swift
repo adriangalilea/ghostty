@@ -4,16 +4,14 @@ import AuthzContract
 import SwiftUI
 import VigilWire
 
-/// Where a pane's questions go, said in the sidebar's footer: to Authz, or
-/// asked by the Vigil app itself while Authz is away, and why: Authz's
-/// health as the broker last read it (its "switched off in Authz › Apps"
-/// included). Its one act opens Authz, where those switches are.
+/// Relay availability in the sidebar. Each question carries its own placement.
 @MainActor
 final class VigilAsks: ObservableObject {
     static let shared = VigilAsks()
 
     /// The broker's word (`agent/authz`), re-read when that folder changes.
-    @Published private(set) var standing: Authz.Health? = AuthzStanding.read()
+    @Published private(set) var standing: Authz.Health? = RelayHealth.read()
+    @Published private var relayEnabled = AskChoice.throughAuthz
     private var watch: DispatchSourceFileSystemObject?
 
     private init() {
@@ -22,7 +20,9 @@ final class VigilAsks: ObservableObject {
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: folder, eventMask: .write, queue: .main)
         source.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                let now = AuthzStanding.read()
+                let enabled = AskChoice.throughAuthz
+                if enabled != self?.relayEnabled { self?.relayEnabled = enabled }
+                let now = RelayHealth.read()
                 if now != self?.standing { self?.standing = now }
             }
         }
@@ -34,25 +34,19 @@ final class VigilAsks: ObservableObject {
     static let bundle = "space.authz.app"
     var authz: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.bundle) }
 
-    /// The line and whether questions reach Authz. Authz's switches are read
-    /// when the sidebar draws (another app's defaults post no event here).
     var said: (text: String, reaches: Bool, why: String) {
-        guard authz != nil else {
-            return ("Questions stay in the pane", false, "Authz is not installed: questions are answered at the pane.")
-        }
-        // Whether the person switched vigil off in Authz › Apps is in Authz's
-        // own health (unavailable, with why); nothing of Authz's preferences
-        // is read here.
+        guard relayEnabled else { return ("Standalone", false, AskChoice.alone) }
         switch standing {
         case .ready?:
-            return ("Questions go to Authz", true, "A pane's questions are asked in Authz wherever you are, unless the pane is on screen.")
+            return ("Authz relayed", true, "Authz can take questions from Vigil.")
+        case .off(let why)?:
+            return ("Questions switched off", false, why)
         case .unavailable(let why)?:
-            return ("Questions are asked in Vigil · Authz away", false, "Authz does not take them now (\(why)): Vigil asks them in the pane's thread.")
+            return ("Standalone", false, why)
         case .incompatible(let theirs, let ours)?:
-            return ("Questions are asked in Vigil · Authz is another version", false,
-                    "This Mac's Authz speaks contract \(theirs), vigil \(ours): Vigil asks them in the pane's thread.")
+            return ("Standalone", false, "Authz uses contract \(theirs). Vigil needs \(ours).")
         case nil:
-            return ("Questions are asked in Vigil · broker not started", false, "vigil-agent has not read Authz yet.")
+            return ("Checking Authz", false, "The broker has not reported yet.")
         }
     }
 

@@ -6,18 +6,8 @@ import Ink
 import SwiftUI
 import VigilWire
 
-/// An ask the host holds on its own surface (`Asks.Standing`: a delivery
-/// waiting for the person's answer, a chat an agent proposed, a question about
-/// a pane), drawn where it is about (inside the post's bubble, above the
-/// chat's composer, in the pane's thread) by Authz's own view of an ask
-/// (`Authz.AskView`: each answer taken as its terms say, the owner's
-/// answers proven as they are pressed), with whom or what it waits on over
-/// it.
-///
-/// An answer is sent back with the binding the host drew the ask with, so an
-/// answer to content that changed since is refused there as stale. Only a
-/// person's press answers (`pressedByPerson`, a hardware click on the Mac),
-/// or one the owner authenticated for.
+/// The broker follows the question. A pending row never draws a second
+/// set of answer buttons while Authz holds it.
 struct VigilAsk: View {
     let standing: Asks.Standing
     /// Whom or what it waits on, over the card (a delivery's addressee, why
@@ -40,7 +30,7 @@ struct VigilAsk: View {
         VStack(alignment: .leading, spacing: 6) {
             if heading != nil || since != nil {
                 HStack(spacing: 4) {
-                    Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+                    Image(systemName: "eye.fill").foregroundStyle(.orange)
                     if let since {
                         (Text((heading.map { "\($0) · " } ?? "") + "asked ")
                             + Text(Date(timeIntervalSince1970: since), format: .relative(presentation: .named)))
@@ -50,28 +40,39 @@ struct VigilAsk: View {
                     }
                 }
             }
-            if let because = standing.because { Text(because).inkText(.detail) }
-            let bindings = standing.bindings
-            #if os(iOS)
-                // The Mac accepts its own owner's proof only. Use Authz's card
-                // with a location in place of its local authentication control.
-                Attention.RequestCard(standing.ask.request) { prompt in
-                    standing.ask.card(of: prompt, forms: forms, finger: false) { _, drawn in
-                        Label("\(drawn.action.title) on \(mac ?? "the host Mac")", systemImage: "lock")
-                            .font(.callout)
-                    } answer: { given, typed in
-                        guard let shown = bindings[prompt.id] else { throw Refused(description: "This question changed.") }
-                        try await give(given, typed: typed, shown: shown, owner: false)
-                    }
-                } ended: { _ in }
-            #else
-                Authz.AskView(
-                    standing.ask, binding: { prompt in bindings[prompt.id] },
-                    answer: { given, typed, shown, owner in try await give(given, typed: typed, shown: shown, owner: owner) })
-            #endif
+            if case .standalone(let note) = standing.phase {
+                if let note { Text(note).inkText(.detail) }
+                standaloneCard
+            } else if standing.phase != .over {
+                if let question = standing.ask.request.asks.first?.question {
+                    Text(verbatim: question)
+                }
+                Text(Authz.PendingRow.says(standing.phase, name: "Vigil")).inkText(.detail)
+            }
             if let line = said ?? answered { Text(line).inkText(.detail) }
         }
         .padding(.top, 2)
+    }
+
+    @ViewBuilder private var standaloneCard: some View {
+        let bindings = standing.bindings
+        #if os(iOS)
+            // The Mac accepts its own owner's proof only. Use Authz's card
+            // with a location in place of its local authentication control.
+            Attention.RequestCard(standing.ask.request) { prompt in
+                standing.ask.card(of: prompt, forms: forms, finger: false) { _, drawn in
+                    Label("\(drawn.action.title) on \(mac ?? "the host Mac")", systemImage: "lock")
+                        .font(.callout)
+                } answer: { given, typed in
+                    guard let shown = bindings[prompt.id] else { throw Refused(description: "This question changed.") }
+                    try await give(given, typed: typed, shown: shown, owner: false)
+                }
+            } ended: { _ in }
+        #else
+            Authz.AskView(
+                standing.ask, binding: { prompt in bindings[prompt.id] },
+                answer: { given, typed, shown, owner in try await give(given, typed: typed, shown: shown, owner: owner) })
+        #endif
     }
 
     /// A press the owner authenticated for, or one on Authz's quiet press
@@ -89,7 +90,7 @@ struct VigilAsk: View {
 }
 
 /// All the asks this host is holding, including ones unrelated to a pane or chat.
-struct VigilFallbackCards: View {
+struct VigilQuestions: View {
     @ObservedObject var chats: VigilChats
     var mac: String?
     var appeared: (String) -> Void

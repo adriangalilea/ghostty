@@ -55,9 +55,7 @@ struct VigilChatHost {
     /// hardware click (no posted event, no accessibility action), which an
     /// answer on a request needs. Read inside the button's action.
     var pressedByPerson: @MainActor () -> Bool = { true }
-    /// The person dismissed a notice the host kept while Authz was away
-    /// (`Asks.Kept`). Nil: the notices are not drawn (the phone, whose
-    /// notices are Authz's).
+    /// Dismiss a notice kept in Vigil. The phone receives its own alerts.
     var dismiss: (@Sendable (_ kept: Asks.Kept) async throws -> Void)? = nil
 
     /// Whether a folder on the host `root` can be shown here: revealed in
@@ -99,7 +97,7 @@ final class VigilChats: ObservableObject {
     @Published private(set) var rows: [Messages.Row] = []
     /// The questions the host asks about its panes, on its own surface.
     @Published private(set) var asks: [Asks.Standing] = []
-    /// What the host told the person while Authz was away, on its own surface.
+    /// Notices kept on this Mac.
     @Published private(set) var notices: [Asks.Kept] = []
     /// Posts written to a name nobody wears, waiting on this host for
     /// whoever wears it next, oldest first, and their writers as the host

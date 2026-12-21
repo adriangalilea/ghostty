@@ -1,17 +1,8 @@
-import AuthzGlance
 import Log
 import UserNotifications
 import VigilActivity
 
-/// Opens what a Mac sealed to this phone, where its keys are: a pinned
-/// pane's turn that ended (`TurnNotification.open`: the pane, its Mac, what
-/// it said, a reply under it), signed by that Mac's note key and opened
-/// with the turn key in its keychain group (`TurnNotification.key`); else a pane's
-/// question through authz (`RequestNotification.open`, shared with Authz
-/// for iPhone: who asks, on which Mac, Allow / Deny when it can be answered
-/// right there). A note is one kind or the other: its signature names its
-/// kind, so trying one never opens the other. Its own process: its events
-/// are in the phone's unified log.
+/// Open only a signed Vigil turn. An unknown or damaged message stays generic.
 final class NotificationService: UNNotificationServiceExtension {
     private let noteLog = log.scope("note")
 
@@ -25,13 +16,9 @@ final class NotificationService: UNNotificationServiceExtension {
         do {
             let turn = try TurnNotification.open(content)
             noteLog.info("turn opened", ["push": push, "pane": turn.pane, "asked": turn.asked])
-        } catch let notTurn {
-            do {
-                _ = try RequestNotification.open(content, seal: SealKey(group: "G387QW47LV.com.adriangalilea.vigil.notify"))
-                noteLog.info("opened", ["push": push])
-            } catch {
-                noteLog.warn("stays generic", ["push": push, "err": error, "as_turn": notTurn])
-            }
+        } catch {
+            noteLog.warn("stays generic", ["push": push, "err": error])
+            return contentHandler(request.content)
         }
         contentHandler(content)
     }

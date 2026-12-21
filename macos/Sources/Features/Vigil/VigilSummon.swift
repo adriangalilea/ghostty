@@ -1,6 +1,7 @@
 import AppKit
 import AskKit
 import Earcon
+import Say
 import VigilWire
 
 /// Follow has three modes, one control (two toggles that both move focus
@@ -163,20 +164,26 @@ final class VigilSummon {
         return true
     }
 
-    /// The waiting cue, the earcon family's own (two notes rising): only
-    /// for a blocker nothing narrates. No system sound: the machine's own
-    /// voice is the earcon family.
-    static func chime() { cue(.waiting) }
+    static func knock() {
+        play(.knock, pass: .person(.cue, act: "pressed a sidebar key with no match"))
+    }
 
-    /// The attention pair's falling half: an agent finished on a pane you
-    /// cannot see (a visible ending is seen; news is what you cannot see).
-    static func doneChime() { cue(.ended) }
+    // Reading the audio route can wake the output device. Keep it off main,
+    // just like playback. All three follow modes announce the same events.
+    private static let notices = DispatchQueue(label: "vigil.notice-sounds", qos: .userInitiated)
 
-    /// Every cue vigil plays, through the player's own queue (`Earcon.cue`:
-    /// never on main, where an idle output device froze the app ~650 ms per
-    /// chime); a cue that could not sound is said.
-    nonisolated static func cue(_ earcon: Earcon) {
-        earcon.cue { summonLog.error("\(earcon.rawValue) cue silent: output player refused") }
+    private static func announce(_ cue: Earcon, _ event: String) {
+        notices.async {
+            switch Senses.may(cue: event, from: "vigil", sounds: true, headset: .now()) {
+            case .success(let pass): play(cue, pass: pass)
+            case .failure(let refusal):
+                summonLog.info("cue silent", ["cue": cue.rawValue, "why": refusal.said])
+            }
+        }
+    }
+
+    private nonisolated static func play(_ earcon: Earcon, pass: Senses.Pass) {
+        earcon.cue(pass: pass) { summonLog.error("\(earcon.rawValue) cue silent: output player refused") }
     }
 
     private func announce() {
@@ -200,7 +207,7 @@ final class VigilSummon {
         }
         if !waiting.isEmpty {
             summonLog.info("waiting cue", ["panes": waiting])
-            Self.chime()
+            Self.announce(.waiting, "a pane needs an answer")
         }
         // Ended turns ring softer — news, not interruption — and news is
         // what you cannot see: a turn ending on screen is seen, and a cue
@@ -213,7 +220,7 @@ final class VigilSummon {
         }
         if !ended.isEmpty {
             summonLog.info("ended cue", ["panes": ended])
-            Self.doneChime()
+            Self.announce(.ended, "a turn ended")
         }
     }
 

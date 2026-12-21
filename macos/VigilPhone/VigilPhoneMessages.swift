@@ -150,7 +150,7 @@ struct PhoneFallbackCards: View {
                 VStack(alignment: .leading) {
                     ForEach(store.asking, id: \.self) { root in
                         if let chats = store.hosts[root], let host = phone.hosts.first(where: { $0.id == root }) {
-                            VigilFallbackCards(chats: chats, mac: host.name) { request in
+                            VigilQuestions(chats: chats, mac: host.name) { request in
                                 phone.receipts.info("asks", "fallback card appeared", ["request": request, "mac": host.name])
                             }
                         }

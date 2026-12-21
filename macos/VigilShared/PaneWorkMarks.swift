@@ -463,7 +463,7 @@ struct WaitingMark: View {
         if !messages.isEmpty {
             let said = messages.count == 1 ? "1 thing waits for your answer" : "\(messages.count) things wait for your answer"
             let mark = HStack(spacing: 1) {
-                Image(systemName: "hand.raised.fill").font(sizes.symbol)
+                Image(systemName: "eye.fill").font(sizes.symbol)
                 Text("\(messages.count)").font(sizes.count)
             }
             .foregroundStyle(.orange)
