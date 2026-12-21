@@ -1,4 +1,5 @@
 import ActivityKit
+import AuthzClient
 import Foundation
 import Log
 import TetherKit
