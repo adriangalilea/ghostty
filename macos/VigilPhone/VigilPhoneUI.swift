@@ -1978,7 +1978,7 @@ struct KeyboardButton: View {
 // MARK: - Sheets
 
 /// The Macs on your Apple Account, each with what it does for this phone
-/// (its workspaces here, its requests answered here), pairing for the ones
+/// (its workspaces and connection here), pairing for the ones
 /// not paired yet, and the receipts.
 struct SettingsView: View {
     @EnvironmentObject private var model: VigilPhone
@@ -1995,7 +1995,7 @@ struct SettingsView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(mac.name).font(.headline)
                                 Text(workspaces(mac)).font(.caption).foregroundStyle(.secondary)
-                                Text(requests(mac)).font(.caption).foregroundStyle(.secondary)
+                                Text(connection(mac)).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             if let row = mac.enrollment, row.action == .pair {
@@ -2024,13 +2024,13 @@ struct SettingsView: View {
         return mac.state == .onAccount || mac.state == .pairing ? "Workspaces: after pairing" : "Workspaces: vigil is not running there"
     }
 
-    private func requests(_ mac: EndpointRuntime.Mac) -> String {
+    private func connection(_ mac: EndpointRuntime.Mac) -> String {
         switch mac.state {
-        case .onAccount, .pairing: "Requests: after pairing"
-        case .connecting: "Requests: connecting…"
-        case .waiting: "Requests: allow vigil on the Mac"
-        case .answering: "Requests: answered here"
-        case .refused: "Requests: refused on the Mac"
+        case .onAccount, .pairing: "Pair to connect"
+        case .connecting: "Connecting…"
+        case .waiting: "Allow Vigil on the Mac"
+        case .answering: "Connected"
+        case .refused: "Connection refused on the Mac"
         case .unreachable(let why): "Unreachable: \(why)"
         }
     }
