@@ -144,6 +144,7 @@ final class VigilSidebarSnapshots {
         if let rows {
             revision += 1
             next.revision = revision
+            sidebarLog.info("rows revision", ["revision": revision, "workspaces": rows.count])
             next.rows = rows
             next.writerProblems = writers
             // Messages names its panes from these very rows.

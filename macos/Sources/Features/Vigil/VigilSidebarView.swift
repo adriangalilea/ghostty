@@ -170,6 +170,7 @@ struct VigilSidebarView: View {
     /// The Workspaces section: what is pinned, the tree, and the burial
     /// tray under it.
     @ViewBuilder private var workspaces: some View {
+        let context = treeContext()
             pinnedSection
             ScrollViewReader { proxy in
                 GeometryReader { geo in
@@ -204,7 +205,7 @@ struct VigilSidebarView: View {
                                                 // An away Mac's rows are
                                                 // what it last was, not
                                                 // what it is: dimmed.
-                                                sessionGroup(row)
+                                                workspace(row, in: context)
                                                     .opacity(row.stateTag == "away" ? 0.55 : 1)
                                                     .padding(.leading, Self.macIndent)
                                             }
@@ -328,8 +329,8 @@ struct VigilSidebarView: View {
 
     /// The keycap itself: attention-orange so it reads with the dots.
     @ViewBuilder
-    private func followKeycap(_ id: String) -> some View {
-        if hintRowId == id {
+    private func followKeycap(_ id: String, _ inputs: WorkspaceInputs) -> some View {
+        if inputs.keycap == id {
             Text("⌘⇧J")
                 .font(.system(size: 8 * scale, weight: .semibold, design: .monospaced))
                 .foregroundColor(.orange)
@@ -338,7 +339,7 @@ struct VigilSidebarView: View {
                 .background(RoundedRectangle(cornerRadius: 3).fill(Color.orange.opacity(0.14)))
                 .overlay(RoundedRectangle(cornerRadius: 3)
                     .strokeBorder(Color.orange.opacity(0.45), lineWidth: 1))
-                .help("⌘⇧J (or click) lands here\(model.followHint.map { $0.more > 0 ? "; \($0.more) more waiting" : "" } ?? "").")
+                .help("⌘⇧J (or click) lands here\(inputs.more > 0 ? "; \(inputs.more) more waiting" : "").")
         }
     }
 
@@ -663,8 +664,15 @@ struct VigilSidebarView: View {
     /// `preferredImageVisibility` is hidden for a plain `Label`, visible
     /// under this style), and a submenu's items do not inherit it: every
     /// menu and submenu of the sidebar is built through here.
-    private func menu<Items: View>(@ViewBuilder _ items: () -> Items) -> some View {
-        Group(content: items).labelStyle(.titleAndIcon)
+    private func menu<Items: View>(@ViewBuilder _ items: @escaping () -> Items) -> some View {
+        SidebarMenu(items: items)
+    }
+
+    /// Keep a builder, not a built Group. SwiftUI asks for the menu's body
+    /// on presentation, when the other workspaces and move targets are current.
+    private struct SidebarMenu<Items: View>: View {
+        let items: () -> Items
+        var body: some View { items().labelStyle(.titleAndIcon) }
     }
 
     private static func symbol(ofIdentifier label: String) -> String {
@@ -711,28 +719,144 @@ struct VigilSidebarView: View {
 
     // MARK: Session group (one block per session)
 
-    private func sessionGroup(_ row: VigilWorkspaces.SidebarWorkspaceRow) -> some View {
+    /// A change outside a workspace can still affect one of its rows: the
+    /// pane that holds a fork's parent can be anywhere, for instance.
+    private struct TreeContext {
+        var titles: [String: String] = [:]
+        var onScreen: Set<String> = []
+        let keycap: String?
+    }
+
+    private func treeContext() -> TreeContext {
+        var context = TreeContext(keycap: hintRowId)
+        for row in model.rows {
+            for tab in row.tabs {
+                for pane in tab.panes {
+                    if let id = pane.conversation, context.titles[id] == nil { context.titles[id] = pane.title }
+                }
+            }
+        }
+        for controller in TerminalController.all where controller.window?.isVisible == true {
+            context.onScreen.formUnion(VigilBars.shared.panesOnScreen(in: controller))
+        }
+        return context
+    }
+
+    private struct PaneExtras: Equatable {
+        let asides: [VigilBars.Aside.Kind]
+        let waiting: Set<String>
+        let unread: Int
+        let watches: [WatchRecord]
+        let writer: ConversationProblem?
+        let onScreen: Bool
+        let parentTitle: String?
+    }
+
+    private struct WorkspaceInputs: Equatable {
+        var row: VigilWorkspaces.SidebarWorkspaceRow
+        let scale: CGFloat
+        let collapsed: Bool
+        let focus: VigilWorkspaces.ActiveChain?
+        let hintBuffer: String?
+        var folded: Set<String> = []
+        var hints: [String: String] = [:]
+        var panes: [String: PaneExtras] = [:]
+        var hover: String?
+        var selection: String?
+        var keycap: String?
+        var more = 0
+        var drag: VigilSidebarModel.DragItem?
+        var drop: String?
+    }
+
+    /// The block keeps its actions, which consult the model when invoked.
+    /// Only changes to the values used to draw it rebuild the subtree.
+    private struct WorkspaceBlock<Content: View>: View, Equatable {
+        let inputs: WorkspaceInputs
+        let render: (WorkspaceInputs) -> Content
+
+        nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.inputs == rhs.inputs }
+        var body: some View { render(inputs) }
+    }
+
+    private func workspace(_ row: VigilWorkspaces.SidebarWorkspaceRow, in context: TreeContext) -> some View {
         let collapsed = model.collapsedSessions.contains(row.id)
+        var inputs = WorkspaceInputs(row: row, scale: scale, collapsed: collapsed,
+                                     focus: model.isFront(row) ? model.focus : nil,
+                                     hintBuffer: model.hintMode ? model.hintBuffer : nil)
+        inputs.row.host = nil // The machine's readings belong to its header alone.
+        let hover = hovered, fold = hoveredFold
+        func include(_ id: String) {
+            if hover == id && fold == nil { inputs.hover = id }
+            if model.keyboardActive && model.selection == id { inputs.selection = id }
+            if model.hintMode { inputs.hints[id] = model.hintLabels[id] }
+            if context.keycap == id {
+                inputs.keycap = id
+                inputs.more = model.followHint?.more ?? 0
+            }
+        }
+        include(row.id)
+        if model.dropTarget == row.id { inputs.drop = row.id }
+        if model.draggingItem == .session(row.id) { inputs.drag = model.draggingItem }
+        for tab in row.tabs {
+            let shown = !collapsed && row.soleTab == nil
+            let folded = shown && model.collapsedTabs.contains(tab.id)
+            if shown {
+                include(tab.id)
+                if folded { inputs.folded.insert(tab.id) }
+                if let anchor = tab.anchor {
+                    if model.dropTarget == "tab-\(anchor)" { inputs.drop = model.dropTarget }
+                    if model.draggingItem == .tab(session: row.id, anchor: anchor) { inputs.drag = model.draggingItem }
+                }
+            }
+            for pane in tab.panes {
+                let expanded = !collapsed && !folded
+                let id = pane.paneId ?? pane.id
+                let kinds = expanded ? asides.kinds[id] ?? [] : []
+                let writer = pane.liveConversation.flatMap { model.writerProblems[$0] }
+                inputs.panes[pane.id] = PaneExtras(
+                    asides: kinds, waiting: messages.waiting(pane: pane.paneId), unread: messages.unread(pane: pane.paneId),
+                    watches: watches.watches(paneId: pane.paneId, id: pane.id), writer: writer,
+                    onScreen: expanded && (writer != nil || !pane.problems.isEmpty) && context.onScreen.contains(pane.id),
+                    parentTitle: expanded ? pane.forkedFrom.flatMap { context.titles[$0] } : nil)
+                guard expanded else { continue }
+                include("\(tab.id)#\(pane.id)")
+                if let paneId = pane.paneId,
+                   model.draggingItem == .pane(session: row.id, paneId: paneId, isDock: pane.isDock) {
+                    inputs.drag = model.draggingItem
+                }
+                if let hover, hover.hasPrefix(Self.hostHover),
+                   pane.member?.rows.contains(where: { hover == Self.hostHover + "subagent:" + $0.key }) == true
+                    || kinds.contains(where: { hover == Self.hostHover + "aside:" + VigilBars.Aside.id(pane: id, $0) }) {
+                    inputs.hover = hover
+                }
+            }
+        }
+        return WorkspaceBlock(inputs: inputs, render: sessionGroup).equatable()
+    }
+
+    private func sessionGroup(_ inputs: WorkspaceInputs) -> some View {
+        let row = inputs.row, collapsed = inputs.collapsed
         return VStack(alignment: .leading, spacing: 0) {
-            sessionRow(row, collapsed: collapsed)
+            sessionRow(row, inputs)
                 .id(row.id)
             if !collapsed, !row.tabs.isEmpty {
                 foldable(row.id, level: 0, fold: { model.collapsedSessions.insert(row.id) }) {
                     if let tab = row.soleTab {
                         ForEach(tab.panes) { pane in
-                            paneRow(pane, session: row.id, tab: tab, level: 1)
+                            paneRow(pane, session: row.id, tab: tab, level: 1, inputs)
                             subagentRows(pane, level: 1)
-                            asideRow(pane, session: row.id, tab: tab, level: 1)
+                            asideRow(pane, session: row.id, tab: tab, level: 1, inputs)
                         }
                     } else {
                         ForEach(row.tabs) { tab in
-                            tabRow(tab, session: row.id)
-                            if !model.collapsedTabs.contains(tab.id) {
+                            tabRow(tab, session: row.id, inputs)
+                            if !inputs.folded.contains(tab.id) {
                                 foldable(tab.id, level: 1, fold: { model.collapsedTabs.insert(tab.id) }) {
                                     ForEach(tab.panes) { pane in
-                                        paneRow(pane, session: row.id, tab: tab, level: 2)
+                                        paneRow(pane, session: row.id, tab: tab, level: 2, inputs)
                                         subagentRows(pane, level: 2)
-                                        asideRow(pane, session: row.id, tab: tab, level: 2)
+                                        asideRow(pane, session: row.id, tab: tab, level: 2, inputs)
                                     }
                                 }
                             }
@@ -763,8 +887,8 @@ struct VigilSidebarView: View {
 
     // MARK: Rows
 
-    private func sessionRow(_ row: VigilWorkspaces.SidebarWorkspaceRow, collapsed: Bool) -> some View {
-        let id = row.id
+    private func sessionRow(_ row: VigilWorkspaces.SidebarWorkspaceRow, _ inputs: WorkspaceInputs) -> some View {
+        let id = row.id, collapsed = inputs.collapsed
         return HStack(spacing: Grid.gap) {
             VigilNameCell(
                 emoji: row.emoji,
@@ -802,8 +926,8 @@ struct VigilSidebarView: View {
                 if row.pinned { pinMark("Pinned: every pane of it is on the phone's activity and rings there") }
                 // Where it came from, folded or not, until its panes are opened.
                 arrivedMark(row.tabs.flatMap(\.panes).compactMap(\.arrived))
-                if collapsed { foldedMarks(row.tabs.flatMap(\.panes)) }
-                followKeycap(id)
+                if collapsed { foldedMarks(row.tabs.flatMap(\.panes), inputs) }
+                followKeycap(id, inputs)
                 if collapsed { AntennaMark(what: row.tabs.flatMap(\.panes).flatMap(\.sentries), sizes: marks) }
                 // Expanded, the children speak for themselves; collapsed,
                 // the parent peeks: one dot per distinct state, overlapped.
@@ -879,8 +1003,8 @@ struct VigilSidebarView: View {
         model.draggingItem == item ? 0.45 : 1
     }
 
-    private func tabRow(_ tab: VigilWorkspaces.SidebarTab, session: String) -> some View {
-        let collapsed = model.collapsedTabs.contains(tab.id)
+    private func tabRow(_ tab: VigilWorkspaces.SidebarTab, session: String, _ inputs: WorkspaceInputs) -> some View {
+        let collapsed = inputs.folded.contains(tab.id)
         return HStack(spacing: Grid.gap) {
             // Same silhouette either way (no layout flash on swap): the
             // FILLED variant marks the tab the window displays right now,
@@ -914,8 +1038,8 @@ struct VigilSidebarView: View {
             Spacer(minLength: 4)
             HStack(spacing: marks.gap) {
                 if tab.pinned { pinMark("Pinned: every pane of it is on the phone's activity and rings there") }
-                if collapsed { foldedMarks(tab.panes) }
-                followKeycap(tab.id)
+                if collapsed { foldedMarks(tab.panes, inputs) }
+                followKeycap(tab.id, inputs)
                 if collapsed { AntennaMark(what: tab.panes.flatMap(\.sentries), sizes: marks) }
                 PaneDots(dots: collapsed ? PaneDot.cluster(tab.panes.flatMap(\.foldedDots)) : [], sizes: marks)
             }
@@ -1029,11 +1153,11 @@ struct VigilSidebarView: View {
     }
 
     @ViewBuilder private func asideRow(
-        _ pane: VigilWorkspaces.SidebarPane, session: String, tab: VigilWorkspaces.SidebarTab, level: Int
+        _ pane: VigilWorkspaces.SidebarPane, session: String, tab: VigilWorkspaces.SidebarTab, level: Int, _ inputs: WorkspaceInputs
     ) -> some View {
         // Keyed as the bars key it: another Mac's pane by its row id.
         let paneId = pane.paneId ?? pane.id
-        ForEach(asides.kinds[paneId] ?? [], id: \.key) { kind in
+        ForEach(inputs.panes[pane.id]?.asides ?? [], id: \.key) { kind in
             asideRow(kind, paneId: paneId, pane, session: session, tab: tab, level: level)
         }
     }
@@ -1094,7 +1218,7 @@ struct VigilSidebarView: View {
         _ pane: VigilWorkspaces.SidebarPane,
         session: String,
         tab: VigilWorkspaces.SidebarTab,
-        level: Int
+        level: Int, _ inputs: WorkspaceInputs
     ) -> some View {
         let id = "\(tab.id)#\(pane.id)"
         return HStack(spacing: 4) {
@@ -1129,12 +1253,12 @@ struct VigilSidebarView: View {
                         .foregroundColor(Color.secondary.opacity(0.8))
                 }
             }
-            forkMark(pane)
+            forkMark(pane, title: inputs.panes[pane.id]?.parentTitle)
             paneIdentity(pane, row: id, home: .init(row: session))
             Spacer(minLength: 4)
             HStack(spacing: marks.gap) {
-                paneMarks(pane)
-                followKeycap(id)
+                if let extra = inputs.panes[pane.id] { paneMarks(pane, extra) }
+                followKeycap(id, inputs)
                 // Its antenna takes room only when lit (`AntennaMark` draws
                 // nothing for an empty list).
                 AntennaMark(what: pane.sentries, sizes: marks)
@@ -1274,7 +1398,7 @@ struct VigilSidebarView: View {
         // Its thread is open in a right bar: the row says so, as the
         // thread's head names the row.
         .overlay {
-            if asides.kinds[pane.paneId ?? pane.id]?.contains(.messages) == true {
+            if inputs.panes[pane.id]?.asides.contains(.messages) == true {
                 RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1)
                     .allowsHitTesting(false)
             }
@@ -1289,13 +1413,12 @@ struct VigilSidebarView: View {
     /// from another (its glance's `forkedFrom`, `Fork`). Hovering says from
     /// which, by the name of the pane that holds it now, on any Mac listed.
     @ViewBuilder
-    private func forkMark(_ pane: VigilWorkspaces.SidebarPane) -> some View {
+    private func forkMark(_ pane: VigilWorkspaces.SidebarPane, title: String?) -> some View {
         if let parent = pane.forkedFrom {
-            let holder = model.rows.lazy.flatMap(\.tabs).flatMap(\.panes).first { $0.conversation == parent }
             Image(systemName: "arrow.branch")
                 .font(.system(size: 8 * scale, weight: .semibold))
                 .foregroundStyle(.secondary.opacity(0.8))
-                .help(holder.map { "A fork of \($0.title)" }
+                .help(title.map { "A fork of \($0)" }
                     ?? "A fork of a conversation no pane holds now (\(parent.prefix(8)))")
         }
     }
@@ -1468,27 +1591,27 @@ struct VigilSidebarView: View {
     /// (`SidebarPane.sentries`), which is which in its tooltip. NOT an eye:
     /// the eye is vigil watching YOU, the antenna a process watching the
     /// WORLD.
-    private func paneMarks(_ pane: VigilWorkspaces.SidebarPane) -> some View {
+    private func paneMarks(_ pane: VigilWorkspaces.SidebarPane, _ extra: PaneExtras) -> some View {
         HStack(spacing: marks.gap) {
 
             // What waits on your answer in its agent's chats: a press opens
             // the chat that waits beside it, on the first post that does.
-            let waiting = messages.waiting(pane: pane.paneId)
+            let waiting = extra.waiting
             WaitingMark(messages: waiting, sizes: marks) {
                 VigilMessagesPanel.show(paneId: pane.paneId, id: pane.id, waiting: waiting, in: model.hostController)
             }
             // What you have not read of its agent's chat with you: a press
             // opens it beside the pane.
-            MessagesMark(unread: messages.unread(pane: pane.paneId), sizes: marks) {
+            MessagesMark(unread: extra.unread, sizes: marks) {
                 VigilMessagesPanel.show(paneId: pane.paneId, id: pane.id, in: model.hostController)
             }
             // Watches whose verdict will reach it, in the care tone when
             // one is broken: a press opens them beside it.
-            WatchMark(watches: watches.watches(paneId: pane.paneId, id: pane.id), sizes: marks) {
+            WatchMark(watches: extra.watches, sizes: marks) {
                 VigilWatchesPanel.show(paneId: pane.paneId, id: pane.id, title: pane.title, in: model.hostController)
             }
             if let arrived = pane.arrived { arrivedMark([arrived]) }
-            PaneProblemsMark(items: problemItems(pane), sizes: marks)
+            PaneProblemsMark(items: problemItems(pane, extra), sizes: marks)
             // The shells its agent runs in the background, counted
             // (`PaneGlance.Background.jobs`); its agents are dots of their
             // own, what a turn left running the antenna's.
@@ -1644,35 +1767,34 @@ struct VigilSidebarView: View {
     /// mark's own rollup (a count, or the first with the rest in its
     /// tooltip). Their antenna and their dots follow on the row.
     @ViewBuilder
-    private func foldedMarks(_ panes: [VigilWorkspaces.SidebarPane]) -> some View {
+    private func foldedMarks(_ panes: [VigilWorkspaces.SidebarPane], _ inputs: WorkspaceInputs) -> some View {
         GearsMark(backgrounds: panes.compactMap(\.background), sizes: marks)
 
-        WaitingMark(
-            messages: panes.reduce(into: Set<String>()) { $0.formUnion(messages.waiting(pane: $1.paneId)) }, sizes: marks)
-        MessagesMark(unread: panes.reduce(0) { $0 + messages.unread(pane: $1.paneId) }, sizes: marks)
-        WatchMark(watches: panes.flatMap { watches.watches(paneId: $0.paneId, id: $0.id) }, sizes: marks)
-        PaneProblemsMark(items: panes.flatMap { problemItems($0, folded: true) }, sizes: marks)
+        let extras = panes.compactMap { inputs.panes[$0.id] }
+        WaitingMark(messages: extras.reduce(into: Set<String>()) { $0.formUnion($1.waiting) }, sizes: marks)
+        MessagesMark(unread: extras.reduce(0) { $0 + $1.unread }, sizes: marks)
+        WatchMark(watches: extras.flatMap(\.watches), sizes: marks)
+        PaneProblemsMark(items: panes.flatMap { pane in
+            inputs.panes[pane.id].map { problemItems(pane, $0) } ?? []
+        }, sizes: marks)
         lookerGlyphs(panes.flatMap(\.lookers))
     }
 
-    private func problemItems(_ pane: VigilWorkspaces.SidebarPane, folded: Bool = false) -> [PaneProblemItem] {
+    private func problemItems(_ pane: VigilWorkspaces.SidebarPane, _ extra: PaneExtras) -> [PaneProblemItem] {
         func visit() { visitPane(pane) }
-        let writers = pane.liveConversation.flatMap { model.writerProblems[$0] }
+        let writers = extra.writer
         guard !pane.problems.isEmpty || writers != nil || pane.ended != nil || pane.conflict != nil else { return [] }
         let subject = PaneProblemItem.Subject(key: pane.id, title: pane.title,
             face: .of(emoji: pane.emoji, program: pane.parking?.harness ?? pane.program), state: pane.state,
             conversation: pane.liveConversation ?? pane.conversationRef, note: pane.restart,
             menu: pane.resumeMenu, account: pane.account, status: pane.resume)
-        let onScreen = !folded && TerminalController.all.contains { controller in
-            controller.window?.isVisible == true && VigilBars.shared.panesOnScreen(in: controller).contains(pane.id)
-        }
         func requestRestart(_ intent: Restart.Intent) async throws -> Restart.Answer {
             let remote = VigilRemote.split(pane.id)
             guard let id = pane.paneId ?? remote?.name else { throw WireError.refused("This pane has no running agent.") }
             return try await VigilWorkspaces.shared.restartAgent(pane: id, device: remote?.device, request: Restart(intent))
         }
         var items = (pane.problems + [writers].compactMap { $0 }).map { issue in
-            PaneProblemItem(subject: subject, problem: issue, visit: onScreen ? nil : visit,
+            PaneProblemItem(subject: subject, problem: issue, visit: extra.onScreen ? nil : visit,
                             requestRestart: requestRestart)
         }
         if let ended = pane.ended, !ended.clean {
