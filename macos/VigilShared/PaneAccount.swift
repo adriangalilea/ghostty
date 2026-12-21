@@ -3,9 +3,13 @@ import SwiftUI
 import VigilWire
 
 extension Restart {
+    static func tasks(_ background: PaneGlance.Background?) -> Int {
+        background.map { $0.agents + $0.shells + $0.others } ?? 0
+    }
+
     /// Whether the person may also want to interrupt work instead of waiting.
     static func busy(_ state: AgentState?, _ background: PaneGlance.Background?) -> Bool {
-        if let background, background.agents + background.shells + background.others > 0 { return true }
+        if tasks(background) > 0 { return true }
         return state == .working || state == .blocked || state == .interrupting
     }
 }
@@ -36,23 +40,49 @@ extension View {
     }
 }
 
+/// The snapshot belongs to the menu that asked for it. Any typing since
+/// then invalidates its stamp at the broker, even after a scheduled switch.
+@MainActor private func readComposer(
+    _ selection: Restart.Selection?, request: (Restart.Intent) async throws -> Restart.Answer
+) async -> Restart.Answer? {
+    guard let selection, !selection.account.isEmpty else { return nil }
+    do { return try await request(.review(selection)) }
+    catch { return .init(.refused, error.localizedDescription) }
+}
+
 struct PaneRestartMenu: View {
     let selection: Restart.Selection
     let busy: Bool
     @Binding var notice: RestartNotice?
     let request: (Restart.Intent) async throws -> Restart.Answer
 
+    @State private var review: Restart.Answer?
+
     var body: some View {
-        Button { send(.resume(selection)) } label: { Label("Restart", systemImage: "arrow.clockwise") }
-        if busy {
-            Button { send(.resumeNow(selection)) } label: { Label("Restart now", systemImage: "bolt") }
+        let preview = review
+        let draft = preview?.draft
+        Button { send(.resume(selection), preview: preview) } label: {
+            Label("Restart", systemImage: "arrow.clockwise")
         }
+        .task(id: selection) {
+            review = nil
+            let answer = await readComposer(selection, request: request)
+            if !Task.isCancelled { review = answer }
+        }
+        if busy {
+            Button { send(.resumeNow(selection), preview: preview) } label: {
+                Label("Restart now", systemImage: "bolt")
+            }
+        }
+        if let draft { Text(verbatim: "Restarting drops this unsent draft:\n" + draft).lineLimit(4) }
+        else if let review, !review.said.isEmpty { Text(review.said) }
     }
 
-    private func send(_ intent: Restart.Intent) {
+    private func send(_ intent: Restart.Intent, preview: Restart.Answer? = nil) {
+        let reviewed = preview.flatMap { Restart(intent).confirmingDrop($0) } ?? intent
         Task { @MainActor in
             do {
-                let answer = try await request(intent)
+                let answer = try await request(reviewed)
                 guard answer.outcome == .refused else { return }
                 let message = [answer.said, answer.draft].compactMap { $0 }.joined(separator: "\n\n")
                 notice = RestartNotice(message: message, proceed: Restart(intent).confirmingDrop(answer).map { next in
@@ -174,6 +204,7 @@ struct PaneAccount: Equatable {
     let block: AccountBlock?
     /// A turn runs: a switch waits for its end unless asked for now.
     let busy: Bool
+    let backgroundCount: Int
 
     var router: String { ResumeLine.router(agent) }
     var agentName: String { Restart.agentName(agent) }
@@ -393,18 +424,22 @@ struct PaneAccountCard: View {
     let openPane: (() -> Void)?
     let signIn: (String) -> Void
     @ObservedObject private var store = VigilAccountFacts.shared
-    /// The last command sent from this card and what came of it.
-    @State private var sent: (request: Restart, answer: Restart.Answer?)?
-    /// The account a "now" waits to be confirmed for: it ends the turn.
-    @State private var confirming: String?
+    @State private var review: Restart.Answer?
+    @State private var sending = false
+    @State private var receipt: Restart.Answer?
 
     var body: some View {
-        // The popover sets the width; what it holds pads itself, once.
         TimelineView(.periodic(from: .now, by: 60)) { clock in
             content(now: clock.date)
         }
         .padding(.inkBlock)
         .task(id: account.key) { store.want(account.key, current: true, ask: read) }
+        .task(id: account.menu) {
+            review = nil
+            if let phase = account.switching?.phase, phase != .waiting { return }
+            let answer = await readComposer(account.selection(account.profile), request: request)
+            if !Task.isCancelled { review = answer }
+        }
     }
 
     @ViewBuilder private func content(now: Date) -> some View {
@@ -412,88 +447,142 @@ struct PaneAccountCard: View {
         let lines = account.lines(reading?.facts)
         let cached = store.checking(account.key) || store.trouble(account.key) != nil
         VStack(alignment: .leading, spacing: .inkBlock) {
-            if let mine = lines.first(where: { $0.account.name == account.profile }) {
-                AccountRow(account: mine.account, current: true, pick: mine.pick, spent: mine.spent,
-                           router: account.router, now: now, cached: cached,
-                           model: account.menu?.model, modelName: account.modelName)
-                loginWarning(mine.account)
-                // The label's colour, said: which window, for which model.
-                if let why = account.why(reading?.facts, now: now) {
-                    Text(why.said).inkText(.caption).foregroundStyle(why.tone.color)
-                }
+            if sending {
+                Text("Asking the pane’s Mac…").inkText(.detail)
+            } else if let status = account.switching {
+                phase(status)
+            } else if let status = account.resume, status.phase.done, status.ticket == receipt?.scheduleID {
+                Text("Reopened on \(status.account).").inkText(.detail)
+            } else if let receipt, receipt.scheduleID != nil, receipt.scheduleID != account.resume?.ticket, account.failed == nil {
+                Text(receipt.said).inkText(.detail)
             } else {
-                switch reading {
-                case .failed(let why): Text(why).inkText(.detail)
-                case .facts: Text("\(account.router) lists no account \(account.profile)").inkText(.detail)
-                case nil: Text("Reading \(account.profile)…").inkText(.detail)
+                if let failed = account.failed {
+                    Text(failed.said ?? "The move to \(failed.account) \(failed.phase.words).")
+                        .inkText(.detail).foregroundStyle(InkTone.bad.color)
+                    if let openPane { Button("Open pane", action: openPane) }
+                }
+                if let receipt, receipt.outcome == .refused {
+                    Text(receipt.said).inkText(.caption).foregroundStyle(InkTone.bad.color)
+                }
+                if let mine = lines.first(where: { $0.account.name == account.profile }) {
+                    AccountRow(account: mine.account, current: true, pick: mine.pick, spent: mine.spent,
+                               router: account.router, now: now, cached: cached,
+                               model: account.menu?.model, modelName: account.modelName)
+                    loginWarning(mine.account)
+                    if let why = account.why(reading?.facts, now: now) {
+                        Text(why.said).inkText(.caption).foregroundStyle(why.tone.color)
+                    }
+                } else {
+                    switch reading {
+                    case .failed(let why): Text(why).inkText(.detail)
+                    case .facts: Text("\(account.router) lists no account \(account.profile)").inkText(.detail)
+                    case nil: Text("Reading \(account.profile)…").inkText(.detail)
+                    }
+                }
+                if let block = account.block {
+                    Text(block.said).inkText(.caption).foregroundStyle(InkTone.bad.color)
+                }
+                if let trouble = store.trouble(account.key) {
+                    Text("Not brought up to date: \(trouble)").inkText(.caption).foregroundStyle(InkTone.warn.color)
+                }
+                if account.menu != nil {
+                    consequences
+                    actions(account.profile)
+                    ForEach(lines.filter { $0.account.name != account.profile }, id: \.account.name) { line in
+                        Divider()
+                        AccountRow(account: line.account, current: false, pick: line.pick, spent: line.spent,
+                                   router: account.router, now: now, cached: cached,
+                                   model: account.menu?.model, modelName: account.modelName, compact: true)
+                        loginWarning(line.account)
+                        if line.usable { actions(line.account.name, login: line.account.account) }
+                    }
+                } else {
+                    Text("No conversation runs here to move.").inkText(.caption)
                 }
             }
-            if let block = account.block {
-                Text(block.said).inkText(.caption).foregroundStyle(InkTone.bad.color)
+        }
+        .controlSize(.small)
+    }
+
+    @ViewBuilder private func phase(_ status: Restart.Status) -> some View {
+        if status.phase == .waiting {
+            Text(status.account == account.profile
+                 ? "Restarts after this turn and background work finish."
+                 : "Switches to \(status.account) after this turn and background work finish.").inkText(.detail)
+            consequences
+            if let receipt, receipt.outcome == .refused { Text(receipt.said).inkText(.caption) }
+            actions(status.account, waiting: status.ticket)
+        } else {
+            HStack {
+                ProgressView()
+                Text(status.phase == .ending ? "Ending \(account.agentName)…" : "Reopening on \(status.account)…").inkText(.detail)
             }
-            if let trouble = store.trouble(account.key) {
-                Text("Not brought up to date: \(trouble)").inkText(.caption).foregroundStyle(InkTone.warn.color)
-            }
-            if account.switching == nil, let conversation = account.conversation,
-               let selection = account.menu?.restart(conversation: conversation, account: account.profile) {
-                Button("Restart here", systemImage: "arrow.clockwise") { send(.resume(selection)) }
-                    .controlSize(.small)
-            }
-            switchState(lines)
-            if account.menu != nil, account.switching == nil {
-                let others = lines.filter { $0.account.name != account.profile }
-                if !others.isEmpty {
-                    Divider()
-                    Text("Other profiles").inkText(.caption)
-                    ForEach(others, id: \.account.name) { line in other(line, now: now, cached: cached) }
-                }
-            } else if account.menu == nil, account.switching == nil {
-                Text("No conversation runs here to move.").inkText(.caption)
-            }
-            answerLine
         }
     }
 
-    /// A switch under way or one that failed.
-    @ViewBuilder private func switchState(_ lines: [PaneAccount.Line]) -> some View {
-        if let switching = account.switching {
-            Divider()
-            HStack(alignment: .firstTextBaseline) {
-                if switching.phase == .waiting {
-                    Text(switching.account == account.profile
-                         ? "Restarts after this turn and background work finish."
-                         : "Continues on \(switching.account) when its turn and background work end.").inkText(.detail)
-                } else {
-                    ProgressView().controlSize(.small)
-                    Text(switching.phase == .ending ? "Ending \(account.agentName)…" : "Reopening on \(switching.account)…").inkText(.detail)
+    private var nowHelp: String {
+        switch account.backgroundCount {
+        case 0: "Now stops the running turn."
+        case 1: "Now stops the running turn and its background task."
+        default: "Now stops the running turn and its \(account.backgroundCount) background tasks."
+        }
+    }
+
+    @ViewBuilder private var consequences: some View {
+        let interrupting = account.busy || account.switching?.phase == .waiting
+        if interrupting || review?.draftRevision != nil || review?.outcome == .refused {
+            VStack(alignment: .leading, spacing: .inkGap) {
+                if interrupting { Text(nowHelp).inkText(.caption).foregroundStyle(.secondary) }
+                if let draft = review?.draft {
+                    Text("Switching or restarting drops this unsent draft:")
+                        .inkText(.caption).foregroundStyle(InkTone.warn.color)
+                    Text(verbatim: draft).font(.system(.caption, design: .monospaced))
+                        .lineLimit(4).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                } else if let review, !review.said.isEmpty {
+                    Text(review.said).inkText(.caption).foregroundStyle(InkTone.warn.color)
                 }
             }
-            if switching.phase.cancellable {
-                HStack {
-                    Spacer()
-                    if confirming == switching.account {
-                        Button(switching.account == account.profile ? "Restart now" : "End the turn and move now", role: .destructive) {
-                            send(account.selection(switching.account, over: switching.ticket).map { .resumeNow($0) })
-                        }
-                    } else {
-                        Button("Now…") { confirming = switching.account }
-                    }
-                    Button("Cancel") { send(.cancel(switching.ticket)) }
-                }
-                .controlSize(.small)
-            }
-        } else if let failed = account.failed {
-            Divider()
-            Text(failed.said ?? "The move to \(failed.account) \(failed.phase.words).")
-                .inkText(.detail).foregroundStyle(InkTone.bad.color)
+        }
+    }
+
+    @ViewBuilder private func actions(_ name: String, login: String? = nil, waiting: UUID? = nil) -> some View {
+        if let choice = account.selection(name, login: login, over: waiting) {
+            let restart = name == account.profile
+            let preview = review
             HStack {
-                Spacer()
-                if let openPane { Button("Open pane", action: openPane) }
-                if account.menu != nil, !lines.contains(where: { $0.account.name == failed.account && $0.sameLogin }) {
-                    Button("Try again") { send(account.selection(failed.account).map { .resume($0) }) }
+                if let waiting {
+                    Button("Cancel") { send(.cancel(waiting)) }
+                } else {
+                    let later = restart
+                        ? (account.busy ? "Restart after this turn" : "Restart")
+                        : (account.busy ? "After this turn" : "Switch")
+                    Button(later) { send(.resume(choice), preview: preview) }
+                }
+                if account.busy || waiting != nil {
+                    Button(restart && waiting == nil ? "Restart now" : "Now") { send(.resumeNow(choice), preview: preview) }
+                        .help(nowHelp)
                 }
             }
-            .controlSize(.small)
+        }
+    }
+
+    private func send(_ intent: Restart.Intent, preview: Restart.Answer? = nil) {
+        guard !sending else { return }
+        let reviewed = preview.flatMap { Restart(intent).confirmingDrop($0) } ?? intent
+        sending = true
+        Task { @MainActor in
+            defer { sending = false }
+            do {
+                let answer = try await request(reviewed)
+                if answer.draftRevision != nil {
+                    // Input changed since the card opened. Show the new
+                    // preview before accepting a new press.
+                    review = answer
+                    receipt = nil
+                } else {
+                    receipt = answer
+                }
+            } catch { receipt = .init(.refused, error.localizedDescription) }
         }
     }
 
@@ -516,76 +605,6 @@ struct PaneAccountCard: View {
         }
     }
 
-    /// A sign-in belongs to its profile even when switching to it is unavailable.
-    @ViewBuilder private func other(_ line: PaneAccount.Line, now: Date, cached: Bool) -> some View {
-        let name = line.account.name
-        AccountChoice(usable: line.usable, choose: {
-            send(account.selection(name, login: line.account.account).map { .resume($0) })
-        }) {
-            AccountRow(account: line.account, current: false, pick: line.pick, spent: line.spent,
-                       router: account.router, now: now, cached: cached,
-                       model: account.menu?.model, modelName: account.modelName, compact: true)
-            if line.usable {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(account.busy ? "Continue here after this turn" : "Continue here")
-                        .inkText(.caption).foregroundStyle(Color.accentColor)
-                    Spacer()
-                    if account.busy {
-                        if confirming == name {
-                            Button("End the turn and continue now", role: .destructive) {
-                                send(account.selection(name, login: line.account.account).map { .resumeNow($0) })
-                            }
-                        } else {
-                            Button("Now…") { confirming = name }
-                        }
-                    }
-                }
-                .controlSize(.small)
-            }
-        }
-        // Keep Sign In outside the row’s Continue button.
-        loginWarning(line.account)
-    }
-
-    @ViewBuilder private var answerLine: some View {
-        if let answer = sent?.answer {
-            if let confirmed = sent?.request.confirmingDrop(answer) {
-                let action = confirmed.confirmationLabel(draft: answer.draft)
-                if let preview = answer.draft {
-                    Text(answer.said).inkText(.caption)
-                    Text(preview).textSelection(.enabled).lineLimit(5)
-                    Button(action, role: .destructive) { send(confirmed) }
-                    Button("Cancel") { sent = nil }
-                } else {
-                    HStack {
-                        Text(answer.said).inkText(.caption)
-                        Button(action) { send(confirmed) }.controlSize(.small)
-                    }
-                }
-            } else if answer.outcome == .refused {
-                Text("Not done: " + answer.said).inkText(.caption).foregroundStyle(InkTone.bad.color)
-            }
-        } else if sent != nil {
-            Text("Asking the pane’s Mac…").inkText(.caption)
-        }
-    }
-
-    private func send(_ intent: Restart.Intent?) {
-        guard let intent else { return }
-        let asked = Restart(intent)
-        // One press is one request: a second while the first is unanswered
-        // would come back refused in its place.
-        if let sent, sent.answer == nil, sent.request.kind == asked.kind { return }
-        confirming = nil
-        sent = (asked, nil)
-        resumeLog.info("resume asked", ["row": account.row, "intent": asked.kind, "account": asked.account ?? ""])
-        Task { @MainActor in
-            let answer: Restart.Answer
-            do { answer = try await request(intent) } catch { answer = .init(.refused, error.localizedDescription) }
-            resumeLog.info("resume answered", ["row": account.row, "intent": asked.kind, "outcome": answer.outcome.rawValue, "said": answer.said])
-            sent = (asked, answer)
-        }
-    }
 }
 
 /// An account to choose in the card: the whole row lit under the hand and

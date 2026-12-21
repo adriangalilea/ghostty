@@ -1333,7 +1333,8 @@ struct VigilSidebarView: View {
         guard let profile = pane.account, let agent = pane.accountAgent else { return nil }
         return PaneAccount(row: row, profile: profile, agent: agent, key: .init(mac: home.device, agent: agent),
                            menu: pane.resumeMenu, conversation: pane.liveConversation?.id, resume: pane.resume,
-                           block: pane.accountBlock, busy: Restart.busy(pane.state, pane.background))
+                           block: pane.accountBlock, busy: Restart.busy(pane.state, pane.background),
+                           backgroundCount: Restart.tasks(pane.background))
     }
 
     /// The pane's account label, its card hung from it.
