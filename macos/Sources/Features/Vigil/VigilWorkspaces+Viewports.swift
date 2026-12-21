@@ -232,7 +232,7 @@ extension VigilWorkspaces {
     /// This viewport becomes a mirror of `name`'s anchored tab (else its
     /// first). Its current occupant leaves as any shapeshift's does.
     func mirrorInto(_ controller: TerminalController, name: String, anchor: String?, vacated: Bool = false) {
-        guard let app = ghosttyApp?.app, let session = workspaces[name], !session.tabs.isEmpty else {
+        guard let session = workspaces[name], !session.tabs.isEmpty else {
             viewportLog.warn("mirror refused: no tabs to show", ["workspace": name])
             return
         }
@@ -246,10 +246,8 @@ extension VigilWorkspaces {
             config.vigilMirror = true
             return config
         }
-        let first = Self.completeLayout(tab).firstLeaf
-        guard tab.panes.indices.contains(first) else { return }
-        let view = Ghostty.SurfaceView(app, baseConfig: configFor(tab.panes[first]))
-        guard let tree = materializedTree(tab, anchor: view, configFor: configFor) else { return }
+        guard let tree = materializedTree(tab, configFor: configFor),
+              let view = tree.root?.leftmostLeaf() else { return }
         if !vacated { releaseOccupant(of: controller) }
         mirrorViewports.setObject(name as NSString, forKey: controller)
         remoteLayouts[ObjectIdentifier(controller)] = VigilSessionControl.revision([tab])

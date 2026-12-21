@@ -603,7 +603,7 @@ extension VigilWorkspaces {
 
     /// Build before replacing the old tree. An empty tree closes its window.
     func materializedTree(
-        _ tab: Registry.Tab, anchor: Ghostty.SurfaceView,
+        _ tab: Registry.Tab, anchor: Ghostty.SurfaceView? = nil,
         configFor: (Registry.Pane) -> Ghostty.SurfaceConfiguration
     ) -> SplitTree<Ghostty.SurfaceView>? {
         let panes = tab.panes
@@ -614,12 +614,12 @@ extension VigilWorkspaces {
             viewportLog.error("splits dropped: layout does not cover the panes", ["leaves": Self.leaves(layout), "panes": panes.count])
             return nil
         }
-        guard anchor.vigilAttachId == panes[anchorIndex].id else {
+        if let anchor, anchor.vigilAttachId != panes[anchorIndex].id {
             viewportLog.error("splits dropped: anchor is not the layout's first pane", ["anchor": anchor.vigilAttachId, "first": panes[anchorIndex].id])
             return nil
         }
         func view(_ index: Int) -> Ghostty.SurfaceView {
-            if index == anchorIndex { return anchor }
+            if index == anchorIndex, let anchor { return anchor }
             // A mirror is a second view by definition: it never adopts the
             // pane's own surface (which would then claim size as an owner
             // and outlive the mirror it was taken into).
@@ -962,9 +962,12 @@ extension VigilWorkspaces {
                 if mirroredWorkspace(of: controller) == target {
                     setOcclusion(false, [runtime])
                     workspaces[target]!.held.append(runtime)
+                } else {
+                    handOn(controller, from: target)
                 }
             } else {
                 killController(controller)
+                open(name: target)
             }
             return
         }
@@ -1018,9 +1021,12 @@ extension VigilWorkspaces {
         let follow = landingAfterMove(from: source, of: ids)
         defer { follow() }
         var moved: Registry.Tab?
+        var vacated: TerminalController?
         if let view = liveView(attachId: anchor),
            let controller = view.window?.windowController as? TerminalController,
            workspaceName(of: controller) == source {
+            // A dock anchor loses its window as soon as the dock unmounts.
+            vacated = controller
             moved = vacateMountedTab(controller, name: source)
         } else if let index = workspaces[source]!.tabs.firstIndex(where: { $0.paneIds.contains(anchor) }) {
             moved = workspaces[source]!.tabs.remove(at: index)
@@ -1038,10 +1044,7 @@ extension VigilWorkspaces {
         let warm = takeWarm(moved, from: source)
         workspaces[target]!.held += warm
         workspaces[target]!.tabs.append(moved)
-        if let view = liveView(attachId: anchor),
-           let controller = view.window?.windowController as? TerminalController {
-            settleVacatedController(controller, movedTo: target)
-        }
+        if let vacated { settleVacatedController(vacated, movedTo: target) }
         moveLog.info("tab moved", ["tab": anchor, "source": source, "target": target])
         clearIfEmpty(source)
         persist()
@@ -1197,6 +1200,8 @@ extension VigilWorkspaces {
         // The transfer may have promoted the moved tab to the target’s
         // live viewport. Joining the anchor is the same operation either way.
         movePaneWithin(target, paneId: paneId, intoTabAnchoredBy: anchor)
+        // The transfer may have opened a mirror of the now folded tab.
+        syncLocalMirrorLayouts()
     }
 
     // MARK: Moves inside one workspace (registry first, then the views)

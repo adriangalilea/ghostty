@@ -24,8 +24,16 @@ extension VigilWorkspaces {
             }
         }
         guard compare(before, after), !changes.isEmpty else { return }
-        guard let name = mirroredWorkspace(of: controller), let anchor = after.leftmostLeaf().vigilAttachId,
-              let revision = mirrorRevision(name) else { return }
+        guard let name = mirroredWorkspace(of: controller) else { return }
+        guard let anchor = after.leftmostLeaf().vigilAttachId, let revision = mirrorRevision(name) else {
+            sessionLog.warn("resize refused", ["workspace": name, "code": "missing_anchor_or_revision"])
+            resizes.removeValue(forKey: name)
+            // While the home directory is absent, the pre-drag tree is
+            // the last shape we have. Reconcile again when it returns.
+            withTreeSwap { controller.surfaceTree = from }
+            refreshResize(name)
+            return
+        }
         resizes[name, default: .init(revision: revision)].enqueue(anchor: anchor, ratios: changes)
         sendResize(name)
     }
@@ -57,14 +65,18 @@ extension VigilWorkspaces {
                 resizes.removeValue(forKey: name)
                 sessionLog.warn("resize outcome unknown", ["workspace": name, "err": error])
             }
-            // Even the original revision must replace a refused preview.
-            for controller in mirrorViewports.keyEnumerator().allObjects.compactMap({ $0 as? TerminalController })
-                where mirroredWorkspace(of: controller) == name {
-                remoteLayouts.removeValue(forKey: ObjectIdentifier(controller))
-            }
-            if let home { remoteDirectoryChanged(home.device) }
-            else { syncLocalMirrorLayouts() }
+            refreshResize(name)
         }
+    }
+
+    private func refreshResize(_ name: String) {
+        // Even the original revision must replace a refused preview.
+        for controller in mirrorViewports.keyEnumerator().allObjects.compactMap({ $0 as? TerminalController })
+            where mirroredWorkspace(of: controller) == name {
+            remoteLayouts.removeValue(forKey: ObjectIdentifier(controller))
+        }
+        if let home = VigilRemote.split(name) { remoteDirectoryChanged(home.device) }
+        else { syncLocalMirrorLayouts() }
     }
 
     private func previewingResize(_ name: String) -> Bool {
