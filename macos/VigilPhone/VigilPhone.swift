@@ -1378,14 +1378,18 @@ final class VigilPhone: ObservableObject {
     /// Only a standalone question with the exact binding the button
     /// showed can take this tap. A revision needs another look.
     func answerFromActivity(device: String, request: String, action: String, shown: String) async {
-        guard let node else {
-            return receipts.warn("activity", "not answered: vigil is not connected to tether yet", ["request": String(request.prefix(8))])
+        let fields: LogFields = ["request": String(request.prefix(8)), "answer": action]
+        let offline = "Vigil couldn’t reach the Mac. Open the pane to check the question."
+        let changed = "The question changed or ended. Open the pane to see what’s current."
+        guard let node = node ?? VigilAuthz.shared.runtime.node else {
+            receipts.warn("activity", "not connected to tether", fields)
+            return await activityFailure("Answer not sent", offline)
         }
-        let lists = VigilLink.asks(node, device: device, pane: nil)
-        let found = await withTaskGroup(of: Asks.Standing?.self) { group in
+        let lists = VigilLink.asks(node, device: device, pane: nil, emptyWhenOffline: false)
+        let snapshot = await withTaskGroup(of: [Asks.Standing]?.self) { group in
             group.addTask {
-                for await list in lists { if let held = list.first(where: { $0.id == request }) { return held } }
-                return nil
+                var iterator = lists.makeAsyncIterator()
+                return await iterator.next()
             }
             group.addTask {
                 try? await Task.sleep(for: .seconds(5))
@@ -1395,15 +1399,25 @@ final class VigilPhone: ObservableObject {
             group.cancelAll()
             return first
         }
-        let fields: LogFields = ["request": String(request.prefix(8)), "answer": action]
-        guard let press = found?.activityPress(action, preview: shown) else {
-            return receipts.info("activity", "question changed or ended, tap ignored", fields)
+        guard let snapshot else {
+            receipts.warn("activity", "no question list from Mac", fields)
+            return await activityFailure("Answer not sent", offline)
+        }
+        guard let found = snapshot.first(where: { $0.id == request }),
+              let press = found.activityPress(action, preview: shown) else {
+            receipts.info("activity", "question changed or ended, tap ignored", fields)
+            return await activityFailure("Answer not sent", changed)
         }
         do {
             let said = try await VigilLink.answer(node, device: device, press)
             receipts.info("activity", "answered", fields.merging(["said": said]) { a, _ in a })
+        } catch WireError.refused(let why) {
+            receipts.warn("activity", "answer refused", fields.merging(["why": why]) { a, _ in a })
+            await activityFailure("Answer not accepted", why == Asks.notTaken ? changed : "Open the pane to review the question on the Mac.")
         } catch {
-            receipts.error("activity", "not answered", fields.merging(["why": VigilLink.reason(error)]) { a, _ in a })
+            // The request may have arrived even though its receipt did not.
+            receipts.error("activity", "answer unconfirmed", fields.merging(["why": VigilLink.reason(error)]) { a, _ in a })
+            await activityFailure("Answer not confirmed", "The Mac didn’t confirm your answer. Check the pane before trying again.")
         }
     }
 

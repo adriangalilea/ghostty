@@ -64,6 +64,31 @@ import VigilWire
     }
 }
 
+extension VigilPhone {
+    /// An activity tap may run with the app in the background. Keep
+    /// question text and the selected answer off the Lock Screen notice.
+    func activityFailure(_ title: String, _ message: String) async {
+        if UIApplication.shared.applicationState != .active {
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            if settings.authorizationStatus == .authorized && settings.alertSetting == .enabled {
+                let content = UNMutableNotificationContent()
+                content.title = title
+                content.body = message
+                content.interruptionLevel = .active
+                do {
+                    try await center.add(UNNotificationRequest(identifier: "activity-answer/" + UUID().uuidString,
+                                                               content: content, trigger: nil))
+                    return
+                } catch {
+                    receipts.error("activity", "could not show answer notice", ["err": error])
+                }
+            }
+        }
+        failure = .init(title: title, message: message)
+    }
+}
+
 /// Receives Vigil's turn notifications and standalone activity actions.
 final class VigilAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -91,7 +116,8 @@ final class VigilAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completion: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
     ) {
-        DispatchQueue.main.async { completion([.list]) }
+        let answerNotice = notification.request.identifier.hasPrefix("activity-answer/")
+        DispatchQueue.main.async { completion(answerNotice ? [.list, .banner] : [.list]) }
     }
 
     nonisolated func userNotificationCenter(
