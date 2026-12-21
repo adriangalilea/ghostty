@@ -77,8 +77,7 @@ struct PaneProblemItem: Identifiable {
         let previousTicket: UUID?
         var status: Attention.Notice.Feedback
         var sending = true
-        var confirm: Restart.Intent?
-        var preview: String?
+        var question: RestartQuestion?
     }
     private var receipts: [String: Receipt] = [:]
 
@@ -101,10 +100,9 @@ struct PaneProblemItem: Identifiable {
                 // A scheduled reply only acknowledges the press. The new
                 // ticket replaces this pending indication on publication.
                 if answer.scheduleID != nil { return }
-                r.confirm = Restart(intent).confirmingDrop(answer)
-                if r.confirm != nil {
-                    r.status = .waiting(answer.said)
-                    r.preview = answer.draft
+                r.question = RestartQuestion(intent, answer: answer, current: item.subject.account)
+                if let question = r.question {
+                    r.status = .waiting(question.message)
                 } else {
                     r.status = answer.outcome == .refused ? .failed(answer.said) : .succeeded(answer.said)
                 }
@@ -163,7 +161,7 @@ struct PaneProblemsMark: View {
             .onChange(of: showing) { _, open in
                 if !open {
                     selected = nil
-                    for item in items where feedback.receipt(item)?.confirm != nil {
+                    for item in items where feedback.receipt(item)?.question != nil {
                         feedback.forget(item.operationID)
                     }
                 }
@@ -205,9 +203,6 @@ struct PaneProblemsMark: View {
         return panel.content {
             VStack(alignment: .leading, spacing: .inkGap) {
                 Text(item.problem.says).inkText(.body)
-                if let preview = feedback.receipt(item)?.preview {
-                    Text(preview).inkText(.body).textSelection(.enabled).lineLimit(5)
-                }
                 if !item.problem.canRestart || item.subject.selection == nil {
                     ForEach(item.problem.fix, id: \.self) { Text($0).inkText(.detail) }
                 }
@@ -239,39 +234,37 @@ struct PaneProblemsMark: View {
         if let r = feedback.receipt(item), r.sending {
             return Offered(feedback: (r.status, alongside))
         }
-        if item.problem.canRestart, let status = item.subject.status, !status.phase.over {
+        if item.problem.canRestart, feedback.receipt(item)?.question == nil, let status = item.subject.status, !status.phase.over {
             if status.phase.cancellable {
-                let cancel = NoticeAct("Cancel restart") { feedback.perform(.cancel(status.ticket), for: item, progress: "Cancelling…") }
-                let message = status.account == item.subject.account
-                    ? "Restarts after this turn and background work finish."
-                    : "Restarts as \(status.account) after this turn and background work finish."
-                return Offered(feedback: (.waiting(message), [cancel] + alongside))
+                var acts = [NoticeAct("Cancel restart") { feedback.perform(.cancel(status.ticket), for: item, progress: "Cancelling…") }]
+                if var now = item.subject.selection {
+                    now.account = status.account
+                    acts.insert(NoticeAct(RestartQuestion.nowLabel) { feedback.perform(.resumeNow(now), for: item, progress: "Restarting…") }, at: 0)
+                }
+                return Offered(feedback: (.waiting(status.waitingWords(current: item.subject.account)), acts + alongside))
             }
             return Offered(feedback: (.working(status.phase.words), alongside))
         }
         if let r = feedback.receipt(item) {
             var actions = [NoticeAct]()
-            if let confirmed = r.confirm {
-                actions.append(NoticeAct(confirmed.confirmationLabel(draft: r.preview)) {
-                    feedback.perform(confirmed, for: item, progress: "Restarting…")
+            if let question = r.question {
+                actions.append(NoticeAct(RestartQuestion.nowLabel) {
+                    feedback.perform(question.now, for: item, progress: "Restarting…")
                 })
+                if let later = question.later {
+                    actions.append(NoticeAct(RestartQuestion.laterLabel) {
+                        feedback.perform(later, for: item, progress: "Keeping it until it’s done…")
+                    })
+                }
             }
-            if r.confirm == nil || r.preview != nil {
-                actions.append(NoticeAct(r.confirm == nil ? "Done" : "Cancel") { feedback.forget(item.operationID) })
-            }
+            actions.append(NoticeAct(r.question == nil ? "Done" : "Cancel") { feedback.forget(item.operationID) })
             return Offered(feedback: (r.status, actions + alongside))
         }
         let failure = item.subject.status?.phase.needsPerson == true ? item.restartMessage : nil
         if item.problem.canRestart, let choice = item.subject.selection, item.requestRestart != nil {
-            var actions = [NoticeAct(failure == nil ? "Restart" : "Try again") {
-                feedback.perform(.resume(choice), for: item, progress: "Requesting restart…")
-            }]
-            if item.subject.state != .idle && item.subject.state != .done {
-                actions.append(NoticeAct("Restart now") {
-                    feedback.perform(.resumeNow(choice), for: item, progress: "Restarting…")
-                })
-            }
-            alongside = actions + alongside
+            alongside = [NoticeAct(failure == nil ? "Restart" : "Try again") {
+                feedback.perform(.press(choice), for: item, progress: "Restarting…")
+            }] + alongside
         }
         if let failure { return Offered(feedback: (.failed(failure), alongside)) }
         return Offered(acts: alongside)

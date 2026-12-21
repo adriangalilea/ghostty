@@ -383,8 +383,7 @@ struct TreeNodeView: View {
         guard let pane = node.pane, let glance = node.glance, let profile = glance.account else { return nil }
         return PaneAccount(row: node.id, profile: profile, agent: glance.agent, key: .init(mac: pane.host.id, agent: glance.agent),
                            menu: glance.resumeMenu, conversation: glance.reference?.id, resume: glance.resume,
-                           block: glance.accountBlock, busy: Restart.busy(node.state, glance.background),
-                           backgroundCount: Restart.tasks(glance.background))
+                           block: glance.accountBlock)
     }
 
     /// The pane's account label, its card hung from it.
@@ -523,9 +522,9 @@ struct TreeNodeView: View {
             Button { PaneAccountCards.shared.open = .init(row: node.id, hover: false) } label: { Label("Account…", systemImage: "person.crop.circle") }
         }
         if let pane = node.pane, let glance = node.glance, let conversation = glance.reference,
-           let menu = glance.resumeMenu, menu.scheduled == nil,
+           let menu = glance.resumeMenu,
            let selection = menu.restart(conversation: conversation.id, account: glance.account) {
-            PaneRestartMenu(selection: selection, busy: Restart.busy(node.state, glance.background), notice: $restartNotice) {
+            PaneRestartMenu(selection: selection, status: glance.resume, notice: $restartNotice) {
                 try await model.restart(pane, request: Restart($0))
             }
         }

@@ -1454,8 +1454,7 @@ struct VigilSidebarView: View {
         guard let profile = pane.account, let agent = pane.accountAgent else { return nil }
         return PaneAccount(row: row, profile: profile, agent: agent, key: .init(mac: home.device, agent: agent),
                            menu: pane.resumeMenu, conversation: pane.liveConversation?.id, resume: pane.resume,
-                           block: pane.accountBlock, busy: Restart.busy(pane.state, pane.background),
-                           backgroundCount: Restart.tasks(pane.background))
+                           block: pane.accountBlock)
     }
 
     /// The pane's account label, its card hung from it.
@@ -1481,10 +1480,10 @@ struct VigilSidebarView: View {
         if hasAccount {
             Button { PaneAccountCards.shared.open = .init(row: row, hover: false) } label: { Label("Account…", systemImage: "person.crop.circle") }
         }
-        if let conversation = pane.liveConversation, let menu = pane.resumeMenu, menu.scheduled == nil,
+        if let conversation = pane.liveConversation, let menu = pane.resumeMenu,
            let selection = menu.restart(conversation: conversation.id, account: pane.account) {
             let there = pane.paneId ?? home.there(pane.id)
-            PaneRestartMenu(selection: selection, busy: Restart.busy(pane.state, pane.background), notice: $restartNotice) {
+            PaneRestartMenu(selection: selection, status: pane.resume, notice: $restartNotice) {
                 try await VigilWorkspaces.shared.restartAgent(pane: there, device: home.device, request: Restart($0))
             }
             Divider()
