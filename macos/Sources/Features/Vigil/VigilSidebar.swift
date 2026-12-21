@@ -185,6 +185,7 @@ final class VigilSidebarModel: ObservableObject {
     /// This Mac's header, over its own rows: its name and its facts as its
     /// app last wrote them (`VigilMachine.here`).
     @Published private(set) var here = VigilWorkspaces.SidebarWorkspaceRow.HostHeader(name: VigilWorkspaces.thisMac)
+    private(set) var conversationTitles: [String: String] = [:]
     private(set) var writerProblems: [ConversationRef: ConversationProblem] = [:]
     /// The keyboard CURSOR: the row enter/collapse/expand would hit. It is
     /// NOT "where you are" (that's the derived active chain in the rows);
@@ -435,6 +436,7 @@ final class VigilSidebarModel: ObservableObject {
                                      "now": pane.state?.rawValue ?? "none",
                                      "window": hostController?.window?.windowNumber, "capture": built.capture])
         }
+        conversationTitles = built.conversationTitles
         writerProblems = built.writerProblems
         rows = fresh
     }

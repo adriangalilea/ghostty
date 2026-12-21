@@ -12,6 +12,7 @@ import VigilWire
 /// the same vertical line whatever the row type.
 struct VigilSidebarView: View {
     @ObservedObject var model: VigilSidebarModel
+    @State private var onScreen = Set<String>()
     /// The app-wide collapse truth: observing it here is what makes a
     /// chevron toggled in ANY window re-render THIS sidebar (the model
     /// only proxies its values).
@@ -150,6 +151,7 @@ struct VigilSidebarView: View {
         }
         .restartNotice($restartNotice)
         .sheet(item: $forkPicker) { $0 }
+        .onReceive(VigilSidebarSnapshots.shared.$onScreen) { onScreen = $0 }
         .onReceive(VigilSidebarSnapshots.shared.$visible.dropFirst().filter { $0 }
             .receive(on: DispatchQueue.main)) { _ in model.refresh(immediate: true, reason: "visible") }
         .onReceive(NotificationCenter.default.publisher(for: VigilWorkspaces.titleDidChange)
@@ -170,7 +172,7 @@ struct VigilSidebarView: View {
     /// The Workspaces section: what is pinned, the tree, and the burial
     /// tray under it.
     @ViewBuilder private var workspaces: some View {
-        let context = treeContext()
+        let keycap = hintRowId
             pinnedSection
             ScrollViewReader { proxy in
                 GeometryReader { geo in
@@ -205,7 +207,7 @@ struct VigilSidebarView: View {
                                                 // An away Mac's rows are
                                                 // what it last was, not
                                                 // what it is: dimmed.
-                                                workspace(row, in: context)
+                                                workspace(row, keycap: keycap)
                                                     .opacity(row.stateTag == "away" ? 0.55 : 1)
                                                     .padding(.leading, Self.macIndent)
                                             }
@@ -613,6 +615,14 @@ struct VigilSidebarView: View {
     @ViewBuilder private func moveItem(
         _ home: VigilWorkspaces.RowHome, anchor: String = "", part: Registry.Workspace.Part? = nil
     ) -> some View {
+        LiveItems(source: VigilRemote.shared) { _ in
+            moveDestinations(home, anchor: anchor, part: part)
+        }
+    }
+
+    @ViewBuilder private func moveDestinations(
+        _ home: VigilWorkspaces.RowHome, anchor: String, part: Registry.Workspace.Part?
+    ) -> some View {
         let manager = VigilWorkspaces.shared
         let leaves = manager.leavesBehind(home)
         switch Move.menu(manager.moveTargets(home: home.device)) {
@@ -668,8 +678,15 @@ struct VigilSidebarView: View {
         SidebarMenu(items: items)
     }
 
-    /// Keep a builder, not a built Group. SwiftUI asks for the menu's body
-    /// on presentation, when the other workspaces and move targets are current.
+    /// A cached menu can outlive its workspace block's last render. Observe
+    /// cross-workspace inputs at the items they change, even while the block
+    /// compares equal. A change to another Mac needn't rebuild Copy or Pin.
+    private struct LiveItems<Source: ObservableObject, Items: View>: View {
+        @ObservedObject var source: Source
+        @ViewBuilder let items: (Source) -> Items
+        var body: some View { items(source) }
+    }
+
     private struct SidebarMenu<Items: View>: View {
         let items: () -> Items
         var body: some View { items().labelStyle(.titleAndIcon) }
@@ -719,29 +736,6 @@ struct VigilSidebarView: View {
 
     // MARK: Session group (one block per session)
 
-    /// A change outside a workspace can still affect one of its rows: the
-    /// pane that holds a fork's parent can be anywhere, for instance.
-    private struct TreeContext {
-        var titles: [String: String] = [:]
-        var onScreen: Set<String> = []
-        let keycap: String?
-    }
-
-    private func treeContext() -> TreeContext {
-        var context = TreeContext(keycap: hintRowId)
-        for row in model.rows {
-            for tab in row.tabs {
-                for pane in tab.panes {
-                    if let id = pane.conversation, context.titles[id] == nil { context.titles[id] = pane.title }
-                }
-            }
-        }
-        for controller in TerminalController.all where controller.window?.isVisible == true {
-            context.onScreen.formUnion(VigilBars.shared.panesOnScreen(in: controller))
-        }
-        return context
-    }
-
     private struct PaneExtras: Equatable {
         let asides: [VigilBars.Aside.Kind]
         let waiting: Set<String>
@@ -779,7 +773,7 @@ struct VigilSidebarView: View {
         var body: some View { render(inputs) }
     }
 
-    private func workspace(_ row: VigilWorkspaces.SidebarWorkspaceRow, in context: TreeContext) -> some View {
+    private func workspace(_ row: VigilWorkspaces.SidebarWorkspaceRow, keycap: String?) -> some View {
         let collapsed = model.collapsedSessions.contains(row.id)
         var inputs = WorkspaceInputs(row: row, scale: scale, collapsed: collapsed,
                                      focus: model.isFront(row) ? model.focus : nil,
@@ -790,7 +784,7 @@ struct VigilSidebarView: View {
             if hover == id && fold == nil { inputs.hover = id }
             if model.keyboardActive && model.selection == id { inputs.selection = id }
             if model.hintMode { inputs.hints[id] = model.hintLabels[id] }
-            if context.keycap == id {
+            if keycap == id {
                 inputs.keycap = id
                 inputs.more = model.followHint?.more ?? 0
             }
@@ -817,8 +811,8 @@ struct VigilSidebarView: View {
                 inputs.panes[pane.id] = PaneExtras(
                     asides: kinds, waiting: messages.waiting(pane: pane.paneId), unread: messages.unread(pane: pane.paneId),
                     watches: watches.watches(paneId: pane.paneId, id: pane.id), writer: writer,
-                    onScreen: expanded && (writer != nil || !pane.problems.isEmpty) && context.onScreen.contains(pane.id),
-                    parentTitle: expanded ? pane.forkedFrom.flatMap { context.titles[$0] } : nil)
+                    onScreen: expanded && (writer != nil || !pane.problems.isEmpty) && onScreen.contains(pane.id),
+                    parentTitle: expanded ? pane.forkedFrom.flatMap { model.conversationTitles[$0] } : nil)
                 guard expanded else { continue }
                 include("\(tab.id)#\(pane.id)")
                 if let paneId = pane.paneId,
@@ -969,14 +963,19 @@ struct VigilSidebarView: View {
                 moveItem(home)
                 // Merging moves panes between two workspaces of one Mac:
                 // offered among this Mac's.
-                if home.device == nil, model.rows.contains(where: { $0.id != id && $0.host == nil }) {
-                    Menu {
-                        ForEach(model.rows.filter { $0.id != id && $0.host == nil }) { other in
-                            Button("\(face(other.emoji)) \(other.label)") {
-                                VigilWorkspaces.shared.mergeWorkspace(id, into: other.id)
-                            }
+                if home.device == nil {
+                    LiveItems(source: model) { bar in
+                        let others = bar.rows.filter { $0.id != id && $0.host == nil }
+                        if !others.isEmpty {
+                            Menu {
+                                ForEach(others) { other in
+                                    Button("\(face(other.emoji)) \(other.label)") {
+                                        VigilWorkspaces.shared.mergeWorkspace(id, into: other.id)
+                                    }
+                                }
+                            } label: { Label("Merge Into", systemImage: "arrow.triangle.merge") }
                         }
-                    } label: { Label("Merge Into", systemImage: "arrow.triangle.merge") }
+                    }
                 }
                 parkMenu(nil, home: home, group: { runParkGroup($0, home: home, tab: nil) })
                 Divider()
@@ -1815,7 +1814,6 @@ struct VigilSidebarView: View {
         let formatter = DateFormatter()
         formatter.dateStyle = .short
         formatter.timeStyle = .medium
-        formatter.doesRelativeDateFormatting = true
         return formatter
     }()
 

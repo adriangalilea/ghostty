@@ -353,6 +353,7 @@ struct SidebarInputs {
 /// The rows, as `SidebarBuilder` built them.
 struct SidebarBuilt {
     var rows: [VigilWorkspaces.SidebarWorkspaceRow] = []
+    var conversationTitles: [String: String] = [:]
     /// Conversations written by more than one live pane, read off the rows.
     var writerProblems: [ConversationRef: ConversationProblem] = [:]
     /// The read the last build was made from (`VigilSidebarSnapshots`),
