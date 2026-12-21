@@ -1375,11 +1375,9 @@ final class VigilPhone: ObservableObject {
         return said
     }
 
-    /// Allow or Deny on a question in a Mac's Live Activity (`AnswerIntent`):
-    /// the ask as that Mac's surface holds it now (read within seconds),
-    /// answered there with the answer the button names. One no longer there
-    /// is said, never guessed.
-    func answerFromActivity(device: String, request: String, action: String) async {
+    /// Only a standalone question with the exact binding the button
+    /// showed can take this tap. A revision needs another look.
+    func answerFromActivity(device: String, request: String, action: String, shown: String) async {
         guard let node else {
             return receipts.warn("activity", "not answered: vigil is not connected to tether yet", ["request": String(request.prefix(8))])
         }
@@ -1398,11 +1396,11 @@ final class VigilPhone: ObservableObject {
             return first
         }
         let fields: LogFields = ["request": String(request.prefix(8)), "answer": action]
-        guard let standing = found, let prompt = standing.ask.request.asks.first, let shown = standing.bindings[prompt.id] else {
-            return receipts.info("activity", "no longer waits on its Mac", fields)
+        guard let press = found?.activityPress(action, preview: shown) else {
+            return receipts.info("activity", "question changed or ended, tap ignored", fields)
         }
         do {
-            let said = try await VigilLink.answer(node, device: device, Asks.Press(answer: Attention.Answer(action), shown: shown, ownerAuthenticated: false))
+            let said = try await VigilLink.answer(node, device: device, press)
             receipts.info("activity", "answered", fields.merging(["said": said]) { a, _ in a })
         } catch {
             receipts.error("activity", "not answered", fields.merging(["why": VigilLink.reason(error)]) { a, _ in a })

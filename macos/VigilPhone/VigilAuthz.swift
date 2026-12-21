@@ -69,9 +69,9 @@ final class VigilAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().setNotificationCategories(TurnNotification.categories)
-        AnswerIntent.answer = { device, request, action, _ in
+        AnswerIntent.answer = { device, request, action, shown in
             await VigilAuthz.shared.runtime.start()
-            await VigilPhone.shared.answerFromActivity(device: device, request: request, action: action)
+            await VigilPhone.shared.answerFromActivity(device: device, request: request, action: action, shown: shown)
         }
         OpenPaneIntent.open = { pane, keyboard in VigilPhone.shared.openPane(pane, keyboard: keyboard) }
         return true
