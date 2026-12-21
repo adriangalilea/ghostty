@@ -379,7 +379,9 @@ extension VigilWorkspaces {
         let view = Ghostty.SurfaceView(app, baseConfig: configFor(tab.panes[firstPane]))
         // A necessary new viewport is born with its real remote surface. An
         // empty tree schedules a blank window before there is anything to mount.
-        let controller = viewport ?? TerminalController.newWindow(ghostty, tree: SplitTree(view: view), confirmUndo: false)
+        // A view just made has the frame every surface view is made with,
+        // which is no size for a window: it keeps the frame it is shown at.
+        let controller = viewport ?? TerminalController.newWindow(ghostty, tree: SplitTree(view: view), confirmUndo: false, sizedToTree: false)
         if viewport != nil { swapTree(controller, SplitTree(view: view)) }
         mirrorViewports.setObject(composite as NSString, forKey: controller)
         remoteLayouts[ObjectIdentifier(controller)] = VigilSessionControl.revision([tab])

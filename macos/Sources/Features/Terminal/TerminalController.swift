@@ -369,11 +369,16 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         tree: SplitTree<Ghostty.SurfaceView>,
         position: NSPoint? = nil,
         confirmUndo: Bool = true,
-        inheritBackgroundOpacity: Bool? = nil
+        inheritBackgroundOpacity: Bool? = nil,
+        sizedToTree: Bool = true
     ) -> TerminalController {
         // Calculate the target frame based on the tree's view bounds
         // before moving into the new window
-        let treeSize: CGSize? = tree.root?.viewBounds()
+        // vigil: only where those bounds came from a layout. A tree of views
+        // made a moment ago (a workspace rebuilt at launch) has the frame
+        // every surface view is created with, 800x600, and sizing the window
+        // to it shrank a restored window, and every pty in it, to that.
+        let treeSize: CGSize? = sizedToTree ? tree.root?.viewBounds() : nil
 
         let c = TerminalController.init(ghostty, withSurfaceTree: tree)
         if let inheritBackgroundOpacity {
