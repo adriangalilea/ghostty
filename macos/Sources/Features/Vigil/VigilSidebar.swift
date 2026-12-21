@@ -221,7 +221,11 @@ final class VigilSidebarModel: ObservableObject {
         let center = NotificationCenter.default
         menuWatches = [
             center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.menusTracking += 1 }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.menusTracking += 1
+                    if self.menusTracking == 1 { self.menuOpening.revision += 1 }
+                }
             },
             center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -235,6 +239,11 @@ final class VigilSidebarModel: ObservableObject {
     }
 
     /// Menus tracking now (a submenu tracks inside its menu: both count).
+    final class MenuOpening: ObservableObject {
+        @Published var revision: UInt64 = 0
+    }
+
+    let menuOpening = MenuOpening()
     private var menusTracking = 0
     private var menuWatches: [NSObjectProtocol] = []
 

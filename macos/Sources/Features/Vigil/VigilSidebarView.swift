@@ -615,7 +615,7 @@ struct VigilSidebarView: View {
     @ViewBuilder private func moveItem(
         _ home: VigilWorkspaces.RowHome, anchor: String = "", part: Registry.Workspace.Part? = nil
     ) -> some View {
-        LiveItems(source: VigilRemote.shared) { _ in
+        LiveItems(opening: model.menuOpening) {
             moveDestinations(home, anchor: anchor, part: part)
         }
     }
@@ -678,13 +678,12 @@ struct VigilSidebarView: View {
         SidebarMenu(items: items)
     }
 
-    /// A cached menu can outlive its workspace block's last render. Observe
-    /// cross-workspace inputs at the items they change, even while the block
-    /// compares equal. A change to another Mac needn't rebuild Copy or Pin.
-    private struct LiveItems<Source: ObservableObject, Items: View>: View {
-        @ObservedObject var source: Source
-        @ViewBuilder let items: (Source) -> Items
-        var body: some View { items(source) }
+    /// Read destinations afresh at the outermost menu opening. Observing
+    /// the directory itself would rebuild items while a submenu tracks.
+    private struct LiveItems<Items: View>: View {
+        @ObservedObject var opening: VigilSidebarModel.MenuOpening
+        @ViewBuilder let items: () -> Items
+        var body: some View { items() }
     }
 
     private struct SidebarMenu<Items: View>: View {
@@ -964,8 +963,8 @@ struct VigilSidebarView: View {
                 // Merging moves panes between two workspaces of one Mac:
                 // offered among this Mac's.
                 if home.device == nil {
-                    LiveItems(source: model) { bar in
-                        let others = bar.rows.filter { $0.id != id && $0.host == nil }
+                    LiveItems(opening: model.menuOpening) {
+                        let others = model.rows.filter { $0.id != id && $0.host == nil }
                         if !others.isEmpty {
                             Menu {
                                 ForEach(others) { other in
