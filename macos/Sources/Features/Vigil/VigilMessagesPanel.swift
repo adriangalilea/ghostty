@@ -528,7 +528,7 @@ private struct VigilMessagesWindow: View {
                 ScrollView {
                     VStack(alignment: .leading) {
                         VigilQuestions(chats: chats) { request in
-                            messagesLog.info("fallback card appeared", ["request": request])
+                            messagesLog.info("question appeared", ["request": request])
                         }
                     }.padding()
                 }.frame(maxHeight: 360)

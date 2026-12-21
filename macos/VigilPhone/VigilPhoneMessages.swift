@@ -140,7 +140,7 @@ final class VigilPhoneMessages: ObservableObject {
 }
 
 /// Visible above either phone tab while an admitted Mac has a question.
-struct PhoneFallbackCards: View {
+struct PhonePendingQuestions: View {
     @ObservedObject private var store = VigilPhoneMessages.shared
     @ObservedObject private var phone = VigilPhone.shared
 
@@ -151,7 +151,7 @@ struct PhoneFallbackCards: View {
                     ForEach(store.asking, id: \.self) { root in
                         if let chats = store.hosts[root], let host = phone.hosts.first(where: { $0.id == root }) {
                             VigilQuestions(chats: chats, mac: host.name) { request in
-                                phone.receipts.info("asks", "fallback card appeared", ["request": request, "mac": host.name])
+                                phone.receipts.info("asks", "question appeared", ["request": request, "mac": host.name])
                             }
                         }
                     }
