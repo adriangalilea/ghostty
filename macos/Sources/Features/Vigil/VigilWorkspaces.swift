@@ -693,6 +693,7 @@ class VigilWorkspaces {
     var remoteLandings: [ObjectIdentifier: String] = [:]
     var remoteDestinations: [ObjectIdentifier: String] = [:]
     var remoteEdits: Set<String> = []
+    var resizes: [String: WorkspaceCommand.ResizeQueue] = [:]
 
     /// When each session's overview thumbnail was last captured (transient;
     /// the capture itself is persisted via persistThumb).
