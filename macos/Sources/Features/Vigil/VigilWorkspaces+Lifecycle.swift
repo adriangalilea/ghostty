@@ -549,7 +549,9 @@ extension VigilWorkspaces {
         }
         controller.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        if shown != nil { focusLanding(controller, on: front) }
+        // A window born with a split has no focused surface of its own:
+        // land on the pane last in front, else the tab's first.
+        focusLanding(controller, on: front)
     }
 
     /// A pane's resurrection config: cwd + session identity + its native

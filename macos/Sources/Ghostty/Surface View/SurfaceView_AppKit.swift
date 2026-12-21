@@ -436,7 +436,9 @@ extension Ghostty {
             // its window (the content size moves with it) or something
             // inside the window (the content size stands). The attach's
             // own `size … sent: grid` line names the grid and not the cause.
-            if vigilAttachId != nil, window?.inLiveResize != true {
+            // A held pointer is a person dragging a divider or a bar: every
+            // frame of that drag is asked for, and says nothing here.
+            if vigilAttachId != nil, window?.inLiveResize != true, NSEvent.pressedMouseButtons == 0 {
                 sizeLog.info("viewport", [
                     "pane": vigilAttachId, "host": vigilHost,
                     "from": "\(Int(vigilViewportSize.width))x\(Int(vigilViewportSize.height))",

@@ -492,7 +492,7 @@ final class SidebarBuilder: @unchecked Sendable {
             let left: [String]? = meaning?.agent == "claude" ? (meaning?.background?.commands ?? []) : nil
             // The row's own rule for its antenna (`SidebarPane.sentries`).
             let drawsProcesses = left == nil && shownState != .working
-                && meaning?.parking?.parkedConversationTicket == nil
+                && paneFacts.glance?.parking?.parkedConversationTicket == nil
             return VigilWorkspaces.SidebarPane(
                 id: pane.id,
                 paneId: pane.id,
