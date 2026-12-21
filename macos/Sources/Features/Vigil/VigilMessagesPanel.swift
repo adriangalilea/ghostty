@@ -518,22 +518,47 @@ final class VigilMessageAlerts {
     }
 }
 
-private struct VigilMessagesWindow: View {
+struct VigilMessagesWindow: View {
     @ObservedObject var chosen: VigilMessagesPanel.Chosen
     @ObservedObject private var chats = VigilMessageStore.shared.chats
+    /// The questions the person put aside: a new one is shown all the same.
+    @State private var aside: Set<String> = []
 
     var body: some View {
-        VStack(spacing: 0) {
-            if !chats.asks.isEmpty {
+        // A question only Vigil can ask has the whole window until it is
+        // answered or put aside. One Authz shows is Authz's alone.
+        let questions = Set(chats.asks.filter(\.standalone).map(\.id))
+        let asking = !questions.isSubset(of: aside)
+        ZStack {
+            // Kept under the question, so what was being written stays.
+            VStack(spacing: 0) {
+                if !questions.isEmpty, !asking {
+                    HStack {
+                        Text(questions.count == 1 ? "A question waits for you" : "\(questions.count) questions wait for you")
+                        Spacer()
+                        Button("Answer") { aside = [] }.buttonStyle(.ink)
+                    }
+                    .padding(.inkGap)
+                    Divider()
+                }
+                VigilChat(chats: chats, chosen: $chosen.id)
+            }
+            .disabled(asking)
+            .opacity(asking ? 0 : 1)
+            .accessibilityHidden(asking)
+            if asking {
                 ScrollView {
                     VStack(alignment: .leading) {
-                        VigilQuestions(chats: chats) { request in
+                        VigilQuestions(chats: chats, relayed: false) { request in
                             messagesLog.info("question appeared", ["request": request])
                         }
-                    }.padding()
-                }.frame(maxHeight: 360)
+                        Button("Later") { aside = questions }.buttonStyle(.ink)
+                    }
+                    .frame(maxWidth: 400, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding()
+                }
             }
-            VigilChat(chats: chats, chosen: $chosen.id)
         }
         // There may be no terminal window to request the pane names.
         .onAppear { VigilSidebarSnapshots.shared.request() }

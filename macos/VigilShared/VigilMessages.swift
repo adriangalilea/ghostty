@@ -345,6 +345,10 @@ extension Messages.Chat {
 extension Messages.Summary {
     /// When it was last written in, or made.
     var activity: Double { last?.at ?? chat.made }
+    /// The person's to look at: a chat they made, one with a name, one with
+    /// a single agent, or any where something is for them. The rest is two
+    /// agents writing to each other.
+    var isYours: Bool { !chat.asksPerPost || unread > 0 || awaitingYou > 0 || chat.asksYou }
 }
 
 /// Who a chat's views draw: the person and every member the host named.
@@ -363,7 +367,7 @@ struct VigilChatPeople {
         var people: [String: InkChat.Person] = [Self.you: InkChat.Person(Self.you, name: "You")]
         for (key, member) in named {
             people[key] = InkChat.Person(
-                key, name: member.name, handle: member.handle, symbol: Self.symbol(member.kind), tint: member.tint.flatMap(InkTint.init))
+                key, name: member.name, short: Self.short(member.name), handle: member.handle, symbol: Self.symbol(member.kind), tint: member.tint.flatMap(InkTint.init))
         }
         for member in also where people[member.raw] == nil {
             people[member.raw] = InkChat.Person(member.raw, name: member.raw, symbol: "questionmark")
@@ -384,6 +388,23 @@ struct VigilChatPeople {
     func name(_ member: MemberID) -> String { name(member.raw) }
     /// The pane a member runs in on the host now.
     func pane(_ member: MemberID) -> String? { named[member.raw]?.pane }
+
+    /// A name in half a row of the list, so the two of a pair both read and
+    /// a writer leaves room for their words. Whole words where one ends there.
+    static func short(_ name: String) -> String {
+        let room = 15
+        guard name.count > room else { return name }
+        let cut = name.prefix(room - 1)
+        let word = cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut
+        return (word.count > room / 2 ? word : cut) + "…"
+    }
+
+    /// What a chat is called in the list, where two agents share one line.
+    func rowTitle(_ chat: Messages.Chat) -> String {
+        let others = chat.present.filter { $0 != .you }
+        guard chat.name == nil, others.count == 2 else { return title(chat) }
+        return others.map { Self.short(name($0)) }.joined(separator: " ↔ ")
+    }
 
     /// What a chat is called: its own name with its face and how many are
     /// in it, else whoever is in it besides the person.
@@ -450,10 +471,21 @@ struct VigilChatList: View {
     @ObservedObject var chats: VigilChats
     /// The chosen chat's id.
     @Binding var selection: String?
+    /// Which chats are listed: the person's, or those two agents hold.
+    @State private var yours = true
 
     var body: some View {
         let people = VigilChatPeople(rows: chats.rows)
+        let listed = chats.rows.filter { $0.summary.isYours == yours }
         VStack(spacing: 0) {
+            Picker("Chats", selection: $yours) {
+                Text("Yours").tag(true)
+                Text("Between agents").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, .inkGap)
+            .padding(.vertical, 6)
             if case .unreachable(let why) = chats.reach {
                 VStack(alignment: .leading, spacing: 2) {
                     Label("Can't reach this host's chats yet", systemImage: "antenna.radiowaves.left.and.right.slash").font(.headline)
@@ -467,15 +499,19 @@ struct VigilChatList: View {
             }
             VigilNameWaits(waits: chats.nameWaits, chats: chats)
             InkConversations(
-                chats.rows.map { Self.summary($0, people: people) },
+                listed.map { Self.summary($0, people: people) },
                 selection: $selection, people: people.all, me: VigilChatPeople.you, picture: { people.picture($0) },
                 empty: {
                     switch chats.reach {
-                    case .reached: Text("You have no chats").inkText(.detail)
+                    case .reached: Text(yours ? "Nothing for you" : "No agents are writing to each other").inkText(.detail)
                     case .waiting: Text("Reaching this host's chats…").inkText(.detail)
                     case .unreachable: EmptyView()
                     }
                 })
+        }
+        // A chat opened from elsewhere is in the list beside it.
+        .onChange(of: selection, initial: true) {
+            if let row = chats.rows.first(where: { $0.id.raw == selection }) { yours = row.summary.isYours }
         }
     }
 
@@ -483,7 +519,7 @@ struct VigilChatList: View {
         let summary = row.summary, chat = summary.chat
         let standing = chat.asksYou ? "Group approval required" : "Nothing said yet"
         return InkChat.Summary(
-            chat.id.raw, title: people.title(chat), people: chat.present.filter { $0 != .you }.prefix(3).map(\.raw),
+            chat.id.raw, title: people.rowTitle(chat), people: chat.present.filter { $0 != .you }.prefix(3).map(\.raw),
             from: summary.last?.by.raw, line: summary.last.map { InkChat.line(of: $0.words) } ?? standing,
             at: Date(timeIntervalSince1970: summary.activity), unread: summary.unread,
             waits: summary.awaitingYou > 0 || chat.asksYou)
@@ -551,7 +587,7 @@ struct VigilChat: View {
         let people = VigilChatPeople(rows: chats.rows)
         InkChat(
             title: row.map { people.title($0.summary.chat) },
-            detail: row.map { Self.detail($0.summary.chat, people: people) },
+            detail: row.flatMap { Self.detail($0.summary.chat, people: people) },
             open: row != nil
         ) {
             VigilChatList(chats: chats, selection: $chosen)
@@ -563,9 +599,9 @@ struct VigilChat: View {
         .onBack { chosen = nil }
     }
 
-    /// Who is in it, the person last.
-    static func detail(_ chat: Messages.Chat, people: VigilChatPeople) -> String {
-        ListFormatter.localizedString(byJoining: chat.present.filter { $0 != .you }.map(people.name) + ["you"])
+    /// Who is in a chat with a name, the person last. Any other's title says it.
+    static func detail(_ chat: Messages.Chat, people: VigilChatPeople) -> String? {
+        chat.name == nil ? nil : ListFormatter.localizedString(byJoining: chat.present.filter { $0 != .you }.map(people.name) + ["you"])
     }
 }
 
@@ -683,7 +719,9 @@ struct VigilChatView: View {
     @State private var opened: VigilMentionedFile?
     #if os(macOS)
         @Environment(\.controlActiveState) private var active
-        private var front: Bool { active == .key }
+        /// False while a question stands over the chat.
+        @Environment(\.isEnabled) private var uncovered
+        private var front: Bool { active == .key && uncovered }
     #else
         @Environment(\.scenePhase) private var phase
         private var front: Bool { phase == .active }
@@ -849,11 +887,14 @@ struct VigilChatView: View {
         return order.first(where: marks.contains)
     }
 
-    /// Why each delivery stands where it does, when its host said: to whom,
-    /// then the host's words.
+    /// Why a delivery has not reached its agent, when its host said: to whom,
+    /// then the host's words. One that did needs none, and what the writer
+    /// may consider is the writer's.
     private static func notes(_ standing: Messages.Standing, people: VigilChatPeople) -> [String] {
         standing.deliveries.flatMap { delivery -> [String] in
-            let said = [delivery.ending?.said ?? delivery.said].compactMap { $0 } + (standing.consider?[delivery.to] ?? [])
+            guard delivery.ending?.outcome != .entered else { return [] }
+            let consider = standing.post.by == .you ? standing.consider?[delivery.to] ?? [] : []
+            let said = [delivery.ending?.said ?? delivery.said].compactMap { $0 } + consider
             return said.map { "\(people.name(delivery.to)): \($0)" }
         }
     }
@@ -862,7 +903,8 @@ struct VigilChatView: View {
         guard let page else { return [] }
         let others = page.chat.present.filter { $0 != .you }
         guard others.count == 1, let pane = people.pane(others[0]) else { return [] }
-        return chats.asks.filter { $0.panes.contains(pane) }
+        // One Authz shows is Authz's alone.
+        return chats.asks.filter { $0.standalone && $0.panes.contains(pane) }
     }
 
     // MARK: Acts

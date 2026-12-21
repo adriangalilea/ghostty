@@ -93,10 +93,12 @@ struct VigilAsk: View {
 struct VigilQuestions: View {
     @ObservedObject var chats: VigilChats
     var mac: String?
+    /// Whether the ones Authz shows are listed too, as where they stand.
+    var relayed = true
     var appeared: (String) -> Void
 
     var body: some View {
-        ForEach(chats.asks) { ask in
+        ForEach(chats.asks.filter { relayed || $0.standalone }) { ask in
             VigilAsk(standing: ask, heading: mac, mac: mac,
                      answer: { try await chats.host.answer($0) }, pressedByPerson: chats.host.pressedByPerson)
                 .frame(maxWidth: .infinity, alignment: .leading)
