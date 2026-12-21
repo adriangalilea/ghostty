@@ -29,6 +29,8 @@ struct SplitView<L: View, R: View>: View {
 
     /// The current fractional width of the split view. 0.5 means L/R are equally sized, for example.
     @Binding var split: CGFloat
+    // Preview the drag locally. One gesture commits one layout edit.
+    @GestureState private var preview: CGFloat?
 
     /// The visible size of the splitter, in points. The invisible size is a transparent hitbox that can still
     /// be used for getting a resize handle. The total width/height of the splitter is the sum of both.
@@ -58,7 +60,7 @@ struct SplitView<L: View, R: View>: View {
                         color: dividerColor,
                         split: $split)
                     .position(splitterPoint)
-                    .gesture(dragGesture(geo.size, splitterPoint: splitterPoint))
+                    .gesture(dragGesture(geo.size))
                     .onTapGesture(count: 2) {
                         onEqualize()
                     }
@@ -87,19 +89,15 @@ struct SplitView<L: View, R: View>: View {
         self.onEqualize = onEqualize
     }
 
-    private func dragGesture(_ size: CGSize, splitterPoint: CGPoint) -> some Gesture {
+    private func dragGesture(_ size: CGSize) -> some Gesture {
+        func fraction(_ point: CGPoint) -> CGFloat {
+            let (position, span) = direction == .horizontal ? (point.x, size.width) : (point.y, size.height)
+            guard span > 2 * minSize else { return split }
+            return min(max(minSize, position), span - minSize) / span
+        }
         return DragGesture()
-            .onChanged { gesture in
-                switch direction {
-                case .horizontal:
-                    let new = min(max(minSize, gesture.location.x), size.width - minSize)
-                    split = new / size.width
-
-                case .vertical:
-                    let new = min(max(minSize, gesture.location.y), size.height - minSize)
-                    split = new / size.height
-                }
-            }
+            .updating($preview) { value, state, _ in state = fraction(value.location) }
+            .onEnded { split = fraction($0.location) }
     }
 
     /// Calculates the bounding rect for the left view.
@@ -108,12 +106,12 @@ struct SplitView<L: View, R: View>: View {
         var result = CGRect(x: 0, y: 0, width: size.width, height: size.height)
         switch direction {
         case .horizontal:
-            result.size.width *= split
+            result.size.width *= preview ?? split
             result.size.width -= splitterVisibleSize / 2
             result.size.width -= result.size.width.truncatingRemainder(dividingBy: self.resizeIncrements.width)
 
         case .vertical:
-            result.size.height *= split
+            result.size.height *= preview ?? split
             result.size.height -= splitterVisibleSize / 2
             result.size.height -= result.size.height.truncatingRemainder(dividingBy: self.resizeIncrements.height)
         }

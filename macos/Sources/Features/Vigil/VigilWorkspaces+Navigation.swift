@@ -7,6 +7,85 @@ import VigilWire
 extension VigilWorkspaces {
     // MARK: Sidebar navigation (rows resolve through shapeshift)
 
+    /// A drag, keyboard resize or equalize changes fractions only. Walk
+    /// the two trees together so a replacement never becomes a resize.
+    func resizeMirror(_ controller: TerminalController, from: SplitTree<Ghostty.SurfaceView>, to: SplitTree<Ghostty.SurfaceView>) {
+        typealias Node = SplitTree<Ghostty.SurfaceView>.Node
+        guard let before = from.root, let after = to.root else { return }
+        var changes: [String: Double] = [:]
+        func compare(_ old: Node, _ new: Node) -> Bool {
+            switch (old, new) {
+            case (.leaf(let a), .leaf(let b)): return a === b
+            case (.split(let a), .split(let b)):
+                guard a.direction == b.direction, compare(a.left, b.left), compare(a.right, b.right) else { return false }
+                if a.ratio != b.ratio, let id = b.right.leftmostLeaf().vigilAttachId { changes[id] = b.ratio }
+                return true
+            default: return false
+            }
+        }
+        guard compare(before, after), !changes.isEmpty else { return }
+        guard let name = mirroredWorkspace(of: controller) else { return }
+        guard let anchor = after.leftmostLeaf().vigilAttachId, let revision = mirrorRevision(name) else {
+            sessionLog.warn("resize refused", ["workspace": name, "code": "missing_anchor_or_revision"])
+            resizes.removeValue(forKey: name)
+            // While the home directory is absent, the pre-drag tree is
+            // the last shape we have. Reconcile again when it returns.
+            withTreeSwap { controller.surfaceTree = from }
+            refreshResize(name)
+            return
+        }
+        resizes[name, default: .init(revision: revision)].enqueue(anchor: anchor, ratios: changes)
+        sendResize(name)
+    }
+
+    private func mirrorRevision(_ name: String) -> String? {
+        VigilRemote.shared.session(name)?.session.layoutRevision ?? workspaces[name]?.layoutRevision
+    }
+
+    private func sendResize(_ name: String) {
+        let home = VigilRemote.split(name)
+        guard let request = resizes[name]?.next(session: home?.name ?? name) else { return }
+        Task { @MainActor in
+            do {
+                let reply: VigilSessionControl.Reply
+                if let home {
+                    reply = try await VigilRemote.shared.command(home.device, request: request)
+                } else {
+                    reply = await VigilSessionControl.transact(request)
+                }
+                if reply.ok, let revision = reply.revision {
+                    resizes[name]?.committed(revision)
+                    sendResize(name)
+                    if resizes[name]?.sending == true { return }
+                } else {
+                    resizes.removeValue(forKey: name)
+                    sessionLog.warn("resize refused", ["workspace": name, "code": reply.code])
+                }
+            } catch {
+                resizes.removeValue(forKey: name)
+                sessionLog.warn("resize outcome unknown", ["workspace": name, "err": error])
+            }
+            refreshResize(name)
+        }
+    }
+
+    private func refreshResize(_ name: String) {
+        // Even the original revision must replace a refused preview.
+        for controller in mirrorViewports.keyEnumerator().allObjects.compactMap({ $0 as? TerminalController })
+            where mirroredWorkspace(of: controller) == name {
+            remoteLayouts.removeValue(forKey: ObjectIdentifier(controller))
+        }
+        if let home = VigilRemote.split(name) { remoteDirectoryChanged(home.device) }
+        else { syncLocalMirrorLayouts() }
+    }
+
+    private func previewingResize(_ name: String) -> Bool {
+        guard let edits = resizes[name] else { return false }
+        if edits.holdsPreview(over: mirrorRevision(name)) { return true }
+        resizes.removeValue(forKey: name)
+        return false
+    }
+
     /// Returns true for every remote viewport, including refusal. A failed
     /// remote command can never fall through to Ghostty's local spawn path.
     @discardableResult
@@ -67,7 +146,9 @@ extension VigilWorkspaces {
             "id": request.id.uuidString, "operation": operation, "host": split.device, "workspace": split.name, "pane": anchor,
         ])
         Task { [weak controller] in
-            defer { remoteEdits.remove(composite) }
+            defer {
+                if remoteEdits.remove(composite) != nil { remoteDirectoryChanged(split.device) }
+            }
             do {
                 let reply = try await VigilRemote.shared.command(split.device, request: request)
                 guard reply.ok else {
@@ -160,36 +241,56 @@ extension VigilWorkspaces {
             }
             guard let composite = mirroredWorkspace(of: controller),
                   let identity = VigilRemote.split(composite), identity.device == device,
-                  !remoteEdits.contains(composite) else { continue }
-            guard let (_, session) = VigilRemote.shared.session(composite) else {
-                // An unreachable host is not a deletion; keep its view.
-                guard VigilRemote.shared.host(device)?.directory != nil else { continue }
+                  !remoteEdits.contains(composite), !previewingResize(composite) else { continue }
+            // Resolve the pane before checking its old workspace. The move
+            // may have taken that workspace's last tab with it.
+            guard let directory = VigilRemote.shared.host(device)?.directory else { continue }
+            let pending = remoteLandings[ObjectIdentifier(controller)]
+            let focus = pending ?? controller.focusedSurface?.vigilAttachId
+            let landing = focus.flatMap { id in
+                directory.place(of: id).flatMap { place in place.tab.panes.contains { $0.id == id } ? place : nil }
+            }
+            let sessionName = landing?.workspace.name ?? identity.name
+            let destination = VigilRemote.compositeId(device, sessionName)
+            if destination != composite {
+                mirrorViewports.setObject(destination as NSString, forKey: controller)
+            }
+            guard let tab = landing?.tab ?? remainingTab(in: directory.live.first { $0.name == sessionName }?.tabs, for: controller) else {
                 handOn(controller, from: composite)
                 continue
             }
-            let ids = Set(controller.surfaceTree.compactMap(\.vigilAttachId))
-            let pending = remoteLandings[ObjectIdentifier(controller)]
-            let selected = pending.flatMap { id in (session.tabs ?? []).first { $0.paneIds.contains(id) } }
-            guard let tab = selected ?? (session.tabs ?? []).first(where: { !ids.isDisjoint(with: $0.paneIds) }) ?? session.tabs?.first else { continue }
             let revision = VigilSessionControl.revision([tab])
             guard remoteLayouts[ObjectIdentifier(controller)] != revision else { continue }
-            reconcileWorkspaceTree(controller, tab: tab, host: device, session: identity.name)
+            reconcileWorkspaceTree(controller, tab: tab, host: device, session: sessionName)
             remoteLayouts[ObjectIdentifier(controller)] = revision
             if let pending, let landing = controller.surfaceTree.first(where: { $0.vigilAttachId == pending }) {
                 remoteLandings.removeValue(forKey: ObjectIdentifier(controller))
                 Ghostty.moveFocus(to: landing)
                 if controller.window?.isKeyWindow == true { landing.vigilRequestSize(reason: "remote session edit") }
             }
-            sessionLog.info("remote layout reconciled", ["workspace": composite, "panes": tab.panes.count])
+            sessionLog.info("remote layout reconciled", ["workspace": destination, "panes": tab.panes.count])
         }
+    }
+
+    /// Only when the focused pane has gone do its neighbors choose the tab.
+    private func remainingTab(in tabs: [Registry.Tab]?, for controller: TerminalController) -> Registry.Tab? {
+        let ids = Set(controller.surfaceTree.compactMap(\.vigilAttachId))
+        return tabs?.first { !ids.isDisjoint(with: $0.paneIds) } ?? tabs?.first
     }
 
     func syncLocalMirrorLayouts() {
         for controller in mirrorViewports.keyEnumerator().allObjects.compactMap({ $0 as? TerminalController }) {
-            guard let name = mirroredWorkspace(of: controller), VigilRemote.split(name) == nil else { continue }
-            let ids = Set(controller.surfaceTree.compactMap(\.vigilAttachId))
-            guard let tabs = workspaces[name]?.tabs,
-                  let tab = tabs.first(where: { !ids.isDisjoint(with: $0.paneIds) }) ?? tabs.first else {
+            guard let old = mirroredWorkspace(of: controller), VigilRemote.split(old) == nil, !previewingResize(old) else { continue }
+            let landing = controller.focusedSurface?.vigilAttachId.flatMap { id in
+                locate(id).flatMap { place in
+                    !place.buried && workspaces[place.owner]?.tabs[place.tab].panes.contains(where: { $0.id == id }) == true
+                        ? place : nil
+                }
+            }
+            let name = landing?.owner ?? old
+            if name != old { mirrorViewports.setObject(name as NSString, forKey: controller) }
+            let tabs = workspaces[name]?.tabs
+            guard let tab = landing.flatMap({ tabs?[$0.tab] }) ?? remainingTab(in: tabs, for: controller) else {
                 handOn(controller, from: name)
                 continue
             }
@@ -215,8 +316,7 @@ extension VigilWorkspaces {
         // registry has exactly its panes and exactly its dock's; any other
         // (changed, or matching no tab at all) is released to its capture:
         // the next mount builds the whole tab, adopting the views that
-        // still exist. A split's ratio is not compared: only an edit in
-        // the tab's own window moves one, and that tab is then not held.
+        // still exist. An edit from a mirror clears the held trees first.
         if let held = workspaces[name]?.held, !held.isEmpty {
             workspaces[name]!.held = held.filter { runtime in
                 let live = Set(runtime.tree.compactMap(\.vigilAttachId))
@@ -583,6 +683,11 @@ extension VigilWorkspaces {
         var tab = session.tabs[index]
         var created: Registry.Pane?
         switch request.operation {
+        case "resize":
+            guard let ratios = request.ratios, let layout = Self.completeLayout(tab).resizing(ratios, panes: tab.panes.map(\.id)) else {
+                return .failure(request, "conflict", "That divider is no longer in this tab.")
+            }
+            session.tabs[index].layout = layout
         case "split", "new_tab", "fork", "fork_checked":
             guard let anchor = tab.panes.first(where: { $0.id == request.anchor }) else {
                 return .failure(request, "unsupported_target", "A dock tenant cannot anchor a split or tab.")
@@ -630,11 +735,23 @@ extension VigilWorkspaces {
             return .failure(request, "unsupported_operation", "vigil on that Mac can't do this; update it.")
         }
 
-        // Invalidate warm caches; live home views are reconciled by identity
-        // below, so unchanged panes keep their clients and terminal state.
-        session.held = []
-        workspaces[request.session] = session
-        reconcileViews(of: request.session)
+        if request.operation == "resize" {
+            let resized = session.tabs[index]
+            for i in session.held.indices {
+                if let tree = resizedTree(session.held[i].tree, for: resized) { session.held[i].tree = tree }
+            }
+            workspaces[request.session] = session
+            for controller in members(of: request.session) {
+                if let tree = resizedTree(controller.surfaceTree, for: resized) {
+                    withTreeSwap { controller.surfaceTree = tree }
+                }
+            }
+            syncLocalMirrorLayouts()
+        } else {
+            session.held = []
+            workspaces[request.session] = session
+            reconcileViews(of: request.session)
+        }
 
         persist()
         // Success is the committed registry, not merely a spawned process.
@@ -828,12 +945,37 @@ extension VigilWorkspaces {
         return (0..<last).reversed().reduce(Registry.Layout.leaf(last)) { .h(0.5, .leaf($1), $0) }
     }
 
+    /// Change fractions only on a matching tree. Keep every view, the
+    /// zoom path and the dock. A changed topology needs full reconciliation.
+    private func resizedTree(_ tree: SplitTree<Ghostty.SurfaceView>, for tab: Registry.Tab) -> SplitTree<Ghostty.SurfaceView>? {
+        typealias Node = SplitTree<Ghostty.SurfaceView>.Node
+        func apply(_ layout: Registry.Layout, to node: Node) -> Node? {
+            switch (layout, node) {
+            case (.leaf(let index), .leaf(let view)):
+                guard tab.panes.indices.contains(index), view.vigilAttachId == tab.panes[index].id else { return nil }
+                return node
+            case (.h(let ratio, let a, let b), .split(let split)) where split.direction == .horizontal,
+                 (.v(let ratio, let a, let b), .split(let split)) where split.direction == .vertical:
+                guard let left = apply(a, to: split.left), let right = apply(b, to: split.right) else { return nil }
+                return .split(.init(direction: split.direction, ratio: ratio, left: left, right: right))
+            default: return nil
+            }
+        }
+        guard let old = tree.root, let root = apply(Self.completeLayout(tab), to: old) else { return nil }
+        let zoom = tree.zoomed.flatMap { old.path(to: $0) }.flatMap { root.node(at: $0) }
+        return SplitTree(root: root, zoomed: zoom)
+    }
+
     /// A registry projection, never a user edit. Reuse views by daemon id;
     /// constructing a split tree does not run native "new split" actions.
     private func reconcileWorkspaceTree(_ controller: TerminalController, tab: Registry.Tab, host: String?, session: String) {
         guard let app = ghosttyApp?.app, !tab.panes.isEmpty else { return }
         if mirroredWorkspace(of: controller) != nil {
             remoteLayouts[ObjectIdentifier(controller)] = VigilSessionControl.revision([tab])
+            if let tree = resizedTree(controller.surfaceTree, for: tab) {
+                if tree.root != controller.surfaceTree.root { withTreeSwap { controller.surfaceTree = tree } }
+                return
+            }
         }
         let existing = Dictionary(uniqueKeysWithValues: controller.surfaceTree.compactMap { view in
             view.vigilAttachId.map { ($0, view) }

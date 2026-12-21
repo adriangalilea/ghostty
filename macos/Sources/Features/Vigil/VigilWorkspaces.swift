@@ -698,6 +698,7 @@ class VigilWorkspaces {
     var remoteLandings: [ObjectIdentifier: String] = [:]
     var remoteDestinations: [ObjectIdentifier: String] = [:]
     var remoteEdits: Set<String> = []
+    var resizes: [String: WorkspaceCommand.ResizeQueue] = [:]
 
     /// When each session's overview thumbnail was last captured (transient;
     /// the capture itself is persisted via persistThumb).
@@ -1232,7 +1233,12 @@ class VigilWorkspaces {
         _ controller: TerminalController,
         from: SplitTree<Ghostty.SurfaceView>, to: SplitTree<Ghostty.SurfaceView>
     ) -> Bool {
-        guard treeSwaps == 0, let name = workspaceName(of: controller), workspaces[name] != nil else { return true }
+        guard treeSwaps == 0 else { return true }
+        if mirroredWorkspace(of: controller) != nil {
+            resizeMirror(controller, from: from, to: to)
+            return true
+        }
+        guard let name = workspaceName(of: controller), workspaces[name] != nil else { return true }
         return applyTreeDiff(session: name, from: from, to: to) { withTreeSwap { controller.surfaceTree = from } }
     }
 

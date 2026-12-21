@@ -231,8 +231,8 @@ extension VigilWorkspaces {
 
     /// This viewport becomes a mirror of `name`'s anchored tab (else its
     /// first). Its current occupant leaves as any shapeshift's does.
-    func mirrorInto(_ controller: TerminalController, name: String, anchor: String?) {
-        guard let app = ghosttyApp?.app, let session = workspaces[name], !session.tabs.isEmpty else {
+    func mirrorInto(_ controller: TerminalController, name: String, anchor: String?, vacated: Bool = false) {
+        guard let session = workspaces[name], !session.tabs.isEmpty else {
             viewportLog.warn("mirror refused: no tabs to show", ["workspace": name])
             return
         }
@@ -241,22 +241,17 @@ extension VigilWorkspaces {
             viewportLog.warn("mirror refused: tab has no panes", ["workspace": name])
             return
         }
-        if mirroredWorkspace(of: controller) != nil {
-            endMirrorViewport(controller)
-        } else {
-            releaseOccupant(of: controller)
-        }
         let configFor: (Registry.Pane) -> Ghostty.SurfaceConfiguration = { [self] pane in
             var config = resurrectConfig(name: name, pane: pane)
             config.vigilMirror = true
             return config
         }
-        let firstPane = min(tab.layout?.firstLeaf ?? 0, tab.panes.count - 1)
-        let view = Ghostty.SurfaceView(app, baseConfig: configFor(tab.panes[firstPane]))
-        swapTree(controller, SplitTree(view: view))
+        guard let tree = tabTree(tab, configFor: configFor),
+              let view = tree.root?.leftmostLeaf() else { return }
+        if !vacated { releaseOccupant(of: controller) }
         mirrorViewports.setObject(name as NSString, forKey: controller)
         remoteLayouts[ObjectIdentifier(controller)] = VigilSessionControl.revision([tab])
-        materializeSplits(controller, tab: tab, configFor: configFor)
+        swapTree(controller, tree)
         land(controller, anchor: anchor, fallback: view)
         viewportLog.info("mirror viewport opened", ["window": workspaceName(of: controller), "workspace": name, "panes": tab.panes.count])
         touchRecent(name)
@@ -621,7 +616,7 @@ extension VigilWorkspaces {
     /// their home (focus it); background targets mount INTO this
     /// window. The current occupant leaves honestly: background, running,
     /// invisible (a session-less stray is minted a real session first).
-    func shapeshift(in controller: TerminalController, to targetName: String, anchor: String? = nil) {
+    func shapeshift(in controller: TerminalController, to targetName: String, anchor: String? = nil, activate: Bool = true) {
         if VigilRemote.split(targetName) != nil {
             mountRemote(controller, composite: targetName, anchor: anchor)
             return
@@ -659,7 +654,7 @@ extension VigilWorkspaces {
         let tMount = Date()
         // No focus theatre: the user is already IN this window; only pull
         // it forward when it is not key (menu/intent entry points).
-        if controller.window?.isKeyWindow != true {
+        if activate, controller.window?.isKeyWindow != true {
             controller.window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
@@ -843,7 +838,13 @@ extension VigilWorkspaces {
             let first = chosen.element
             let panes = first.panes
             let firstIndex = min(first.layout?.firstLeaf ?? 0, panes.count - 1)
-            let view = adoptable(panes[firstIndex].id) ?? Ghostty.SurfaceView(app, baseConfig: configFor(panes[firstIndex]))
+            let id = panes[firstIndex].id
+            let adopted = adoptable(id)
+            if adopted == nil, let existing = liveView(attachId: id), placed(existing) {
+                viewportLog.error("mount aborted: pane already displayed elsewhere", ["pane": id])
+                return
+            }
+            let view = adopted ?? Ghostty.SurfaceView(app, baseConfig: configFor(panes[firstIndex]))
             swapTree(controller, SplitTree(view: view))
             registerMember(controller, name: name)
             materializeSplits(controller, tab: first, configFor: configFor)
