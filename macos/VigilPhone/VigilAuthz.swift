@@ -15,7 +15,7 @@ import VigilWire
         .init(
             tetherApp: VigilWire.app, keyGroup: "G387QW47LV.com.adriangalilea.vigil.keys",
             sealGroup: "G387QW47LV.com.adriangalilea.vigil.notify", activityGroup: nil,
-            name: "vigil on \(UIDevice.current.name)", presents: .owned))
+            name: "vigil on \(UIDevice.current.name)"))
 
     /// Starts (or, back on screen, resumes) the app's tether node: it joins
     /// the homes, and the phone model reaches the Macs' sessions through
