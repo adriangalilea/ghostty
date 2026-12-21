@@ -185,6 +185,7 @@ final class VigilSidebarModel: ObservableObject {
     /// This Mac's header, over its own rows: its name and its facts as its
     /// app last wrote them (`VigilMachine.here`).
     @Published private(set) var here = VigilWorkspaces.SidebarWorkspaceRow.HostHeader(name: VigilWorkspaces.thisMac)
+    private(set) var conversationTitles: [String: String] = [:]
     private(set) var writerProblems: [ConversationRef: ConversationProblem] = [:]
     /// The keyboard CURSOR: the row enter/collapse/expand would hit. It is
     /// NOT "where you are" (that's the derived active chain in the rows);
@@ -220,7 +221,11 @@ final class VigilSidebarModel: ObservableObject {
         let center = NotificationCenter.default
         menuWatches = [
             center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.menusTracking += 1 }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.menusTracking += 1
+                    if self.menusTracking == 1 { self.menuOpening.revision += 1 }
+                }
             },
             center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -234,6 +239,11 @@ final class VigilSidebarModel: ObservableObject {
     }
 
     /// Menus tracking now (a submenu tracks inside its menu: both count).
+    final class MenuOpening: ObservableObject {
+        @Published var revision: UInt64 = 0
+    }
+
+    let menuOpening = MenuOpening()
     private var menusTracking = 0
     private var menuWatches: [NSObjectProtocol] = []
 
@@ -435,6 +445,7 @@ final class VigilSidebarModel: ObservableObject {
                                      "now": pane.state?.rawValue ?? "none",
                                      "window": hostController?.window?.windowNumber, "capture": built.capture])
         }
+        conversationTitles = built.conversationTitles
         writerProblems = built.writerProblems
         rows = fresh
     }

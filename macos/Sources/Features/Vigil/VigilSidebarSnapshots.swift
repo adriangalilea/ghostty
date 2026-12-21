@@ -16,6 +16,16 @@ final class VigilSidebarSnapshots {
     /// Only the presentation sleeps. The directory, attention, the status
     /// item and phone activity continue to follow their own inputs.
     @Published private(set) var visible = false
+    @Published private(set) var onScreen: Set<String> = []
+
+    private func readPresence() {
+        var ids = Set<String>()
+        for controller in TerminalController.all where controller.window?.isVisible == true {
+            ids.formUnion(VigilBars.shared.panesOnScreen(in: controller))
+        }
+        if ids != onScreen { onScreen = ids }
+    }
+
     private var asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
     private var checking = false
     private var firstCheck = true
@@ -55,6 +65,7 @@ final class VigilSidebarSnapshots {
                 firstCheck = false
                 sidebarLog.info("visibility", ["hasReader": seen, "asleep": asleep])
             }
+            if seen { readPresence() }
             if seen != visible {
                 visible = seen
                 if !seen {
@@ -144,7 +155,19 @@ final class VigilSidebarSnapshots {
         if let rows {
             revision += 1
             next.revision = revision
+            sidebarLog.info("rows revision", ["revision": revision, "workspaces": rows.count])
+            readPresence()
             next.rows = rows
+            next.conversationTitles = [:]
+            for row in rows {
+                for tab in row.tabs {
+                    for pane in tab.panes {
+                        if let id = pane.conversation, next.conversationTitles[id] == nil {
+                            next.conversationTitles[id] = pane.title
+                        }
+                    }
+                }
+            }
             next.writerProblems = writers
             // Messages names its panes from these very rows.
             VigilMessageStore.shared.rows(rows)
