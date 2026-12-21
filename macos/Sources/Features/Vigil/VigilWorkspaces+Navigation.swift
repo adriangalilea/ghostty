@@ -196,35 +196,48 @@ extension VigilWorkspaces {
             guard let composite = mirroredWorkspace(of: controller),
                   let identity = VigilRemote.split(composite), identity.device == device,
                   !remoteEdits.contains(composite) else { continue }
-            guard let (_, session) = VigilRemote.shared.session(composite) else {
-                // An unreachable host is not a deletion; keep its view.
-                guard VigilRemote.shared.host(device)?.directory != nil else { continue }
+            // Resolve the pane before checking its old workspace. The move
+            // may have taken that workspace's last tab with it.
+            guard let directory = VigilRemote.shared.host(device)?.directory else { continue }
+            let pending = remoteLandings[ObjectIdentifier(controller)]
+            let focus = pending ?? controller.focusedSurface?.vigilAttachId
+            let landing = focus.flatMap { directory.place(of: $0) }
+            let sessionName = landing?.workspace.name ?? identity.name
+            let destination = VigilRemote.compositeId(device, sessionName)
+            if destination != composite {
+                mirrorViewports.setObject(destination as NSString, forKey: controller)
+            }
+            guard let tab = landing?.tab ?? remainingTab(in: directory.live.first { $0.name == sessionName }?.tabs, for: controller) else {
                 handOn(controller, from: composite)
                 continue
             }
-            let ids = Set(controller.surfaceTree.compactMap(\.vigilAttachId))
-            let pending = remoteLandings[ObjectIdentifier(controller)]
-            let selected = pending.flatMap { id in (session.tabs ?? []).first { $0.paneIds.contains(id) } }
-            guard let tab = selected ?? (session.tabs ?? []).first(where: { !ids.isDisjoint(with: $0.paneIds) }) ?? session.tabs?.first else { continue }
             let revision = VigilSessionControl.revision([tab])
             guard remoteLayouts[ObjectIdentifier(controller)] != revision else { continue }
-            reconcileWorkspaceTree(controller, tab: tab, host: device, session: identity.name)
+            reconcileWorkspaceTree(controller, tab: tab, host: device, session: sessionName)
             remoteLayouts[ObjectIdentifier(controller)] = revision
             if let pending, let landing = controller.surfaceTree.first(where: { $0.vigilAttachId == pending }) {
                 remoteLandings.removeValue(forKey: ObjectIdentifier(controller))
                 Ghostty.moveFocus(to: landing)
                 if controller.window?.isKeyWindow == true { landing.vigilRequestSize(reason: "remote session edit") }
             }
-            sessionLog.info("remote layout reconciled", ["workspace": composite, "panes": tab.panes.count])
+            sessionLog.info("remote layout reconciled", ["workspace": destination, "panes": tab.panes.count])
         }
+    }
+
+    /// Only when the focused pane has gone do its neighbors choose the tab.
+    private func remainingTab(in tabs: [Registry.Tab]?, for controller: TerminalController) -> Registry.Tab? {
+        let ids = Set(controller.surfaceTree.compactMap(\.vigilAttachId))
+        return tabs?.first { !ids.isDisjoint(with: $0.paneIds) } ?? tabs?.first
     }
 
     func syncLocalMirrorLayouts() {
         for controller in mirrorViewports.keyEnumerator().allObjects.compactMap({ $0 as? TerminalController }) {
-            guard let name = mirroredWorkspace(of: controller), VigilRemote.split(name) == nil else { continue }
-            let ids = Set(controller.surfaceTree.compactMap(\.vigilAttachId))
-            guard let tabs = workspaces[name]?.tabs,
-                  let tab = tabs.first(where: { !ids.isDisjoint(with: $0.paneIds) }) ?? tabs.first else {
+            guard let old = mirroredWorkspace(of: controller), VigilRemote.split(old) == nil else { continue }
+            let landing = controller.focusedSurface?.vigilAttachId.flatMap { locate($0) }.flatMap { $0.buried ? nil : $0 }
+            let name = landing?.owner ?? old
+            if name != old { mirrorViewports.setObject(name as NSString, forKey: controller) }
+            let tabs = workspaces[name]?.tabs
+            guard let tab = landing.flatMap({ tabs?[$0.tab] }) ?? remainingTab(in: tabs, for: controller) else {
                 handOn(controller, from: name)
                 continue
             }

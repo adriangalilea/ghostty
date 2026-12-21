@@ -619,7 +619,7 @@ extension VigilWorkspaces {
     /// their home (focus it); background targets mount INTO this
     /// window. The current occupant leaves honestly: background, running,
     /// invisible (a session-less stray is minted a real session first).
-    func shapeshift(in controller: TerminalController, to targetName: String, anchor: String? = nil) {
+    func shapeshift(in controller: TerminalController, to targetName: String, anchor: String? = nil, activate: Bool = true) {
         if VigilRemote.split(targetName) != nil {
             mountRemote(controller, composite: targetName, anchor: anchor)
             return
@@ -657,7 +657,7 @@ extension VigilWorkspaces {
         let tMount = Date()
         // No focus theatre: the user is already IN this window; only pull
         // it forward when it is not key (menu/intent entry points).
-        if controller.window?.isKeyWindow != true {
+        if activate, controller.window?.isKeyWindow != true {
             controller.window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
