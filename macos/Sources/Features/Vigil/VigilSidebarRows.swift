@@ -28,8 +28,12 @@ extension VigilWorkspaces {
         /// Declared watch leases (notes) on this pane - the sentry's own
         /// words ("vigía de Carlos: awaiting his TG reply").
         var watchNotes: [String] = []
-        /// Underived truth: background processes alive under the pane
-        /// beyond its program (tree file argv, shortened).
+        /// Background processes alive under the pane beyond its program
+        /// (tree file argv, shortened), held only where the antenna draws
+        /// them (`sentries`: no broker's list, the pane not working, not
+        /// parked). Rows are compared to decide a redraw, and a working
+        /// agent's children come and go about once a second: held where
+        /// nothing draws them, each one would redraw every row of the bar.
         var watchProcs: [String] = []
         /// What a Claude pane's turns left running in no account of the
         /// agent's, by command (its glance's `left`); nil where no broker
@@ -484,18 +488,23 @@ final class SidebarBuilder: @unchecked Sendable {
                      isDock: Bool) -> VigilWorkspaces.SidebarPane {
             let (program, meaning) = derived.pane(pane.id, paneFacts)
             let state = VigilWorkspaces.localAgentState(facts, pane.id)
+            let shownState = VigilWorkspaces.shown(state, ack: VigilWorkspaces.localAck(facts, pane.id))
+            let left: [String]? = meaning?.agent == "claude" ? (meaning?.background?.commands ?? []) : nil
+            // The row's own rule for its antenna (`SidebarPane.sentries`).
+            let drawsProcesses = left == nil && shownState != .working
+                && meaning?.parking?.parkedConversationTicket == nil
             return VigilWorkspaces.SidebarPane(
                 id: pane.id,
                 paneId: pane.id,
                 title: title,
                 program: program,
-                state: VigilWorkspaces.shown(state, ack: VigilWorkspaces.localAck(facts, pane.id)),
+                state: shownState,
                 isDock: isDock,
                 emoji: pane.emoji,
                 watchNotes: leases[pane.id]?.map(\.note) ?? [],
-                watchProcs: meaning?.parking?.parkedConversationTicket == nil
+                watchProcs: drawsProcesses
                     ? VigilWorkspaces.watchers(facts, pane.id, program: program, managed: state != nil) : [],
-                left: meaning?.agent == "claude" ? (meaning?.background?.commands ?? []) : nil,
+                left: left,
                 lookers: Viewer.parse(VigilWorkspaces.lines(facts, pane.id, "viewers").joined(separator: "\n")),
                 pinned: pane.pinned == true,
                 conversationRef: meaning?.reference,
