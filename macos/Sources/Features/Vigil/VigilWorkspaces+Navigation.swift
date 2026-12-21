@@ -235,7 +235,9 @@ extension VigilWorkspaces {
             guard let directory = VigilRemote.shared.host(device)?.directory else { continue }
             let pending = remoteLandings[ObjectIdentifier(controller)]
             let focus = pending ?? controller.focusedSurface?.vigilAttachId
-            let landing = focus.flatMap { directory.place(of: $0) }
+            let landing = focus.flatMap { id in
+                directory.place(of: id).flatMap { place in place.tab.panes.contains { $0.id == id } ? place : nil }
+            }
             let sessionName = landing?.workspace.name ?? identity.name
             let destination = VigilRemote.compositeId(device, sessionName)
             if destination != composite {
@@ -267,7 +269,12 @@ extension VigilWorkspaces {
     func syncLocalMirrorLayouts() {
         for controller in mirrorViewports.keyEnumerator().allObjects.compactMap({ $0 as? TerminalController }) {
             guard let old = mirroredWorkspace(of: controller), VigilRemote.split(old) == nil, !previewingResize(old) else { continue }
-            let landing = controller.focusedSurface?.vigilAttachId.flatMap { locate($0) }.flatMap { $0.buried ? nil : $0 }
+            let landing = controller.focusedSurface?.vigilAttachId.flatMap { id in
+                locate(id).flatMap { place in
+                    !place.buried && workspaces[place.owner]?.tabs[place.tab].panes.contains(where: { $0.id == id }) == true
+                        ? place : nil
+                }
+            }
             let name = landing?.owner ?? old
             if name != old { mirrorViewports.setObject(name as NSString, forKey: controller) }
             let tabs = workspaces[name]?.tabs

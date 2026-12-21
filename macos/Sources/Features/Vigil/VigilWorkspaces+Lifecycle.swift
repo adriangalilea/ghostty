@@ -595,22 +595,28 @@ extension VigilWorkspaces {
         tab: Registry.Tab,
         configFor: (Registry.Pane) -> Ghostty.SurfaceConfiguration
     ) {
+        guard tab.panes.count > 1, let anchor = controller.surfaceTree.root?.leftmostLeaf(),
+              let tree = materializedTree(tab, anchor: anchor, configFor: configFor) else { return }
+        controller.surfaceTree = tree
+        assertInvariants("materialize")
+    }
+
+    /// Build before replacing the old tree. An empty tree closes its window.
+    func materializedTree(
+        _ tab: Registry.Tab, anchor: Ghostty.SurfaceView,
+        configFor: (Registry.Pane) -> Ghostty.SurfaceConfiguration
+    ) -> SplitTree<Ghostty.SurfaceView>? {
         let panes = tab.panes
-        guard panes.count > 1 else { return }
-        guard let app = ghosttyApp?.app else { viewportLog.error("splits dropped: no ghostty app"); return }
-        guard let anchor = controller.surfaceTree.root?.leftmostLeaf() else {
-            viewportLog.error("splits dropped: no anchor surface", ["panes": panes.map(\.id)])
-            return
-        }
+        guard let app = ghosttyApp?.app else { return nil }
         let layout = tab.layout ?? Self.chainLayout(count: panes.count)
         let anchorIndex = layout.firstLeaf
         guard Self.leaves(layout).sorted() == Array(panes.indices) else {
             viewportLog.error("splits dropped: layout does not cover the panes", ["leaves": Self.leaves(layout), "panes": panes.count])
-            return
+            return nil
         }
         guard anchor.vigilAttachId == panes[anchorIndex].id else {
             viewportLog.error("splits dropped: anchor is not the layout's first pane", ["anchor": anchor.vigilAttachId, "first": panes[anchorIndex].id])
-            return
+            return nil
         }
         func view(_ index: Int) -> Ghostty.SurfaceView {
             if index == anchorIndex { return anchor }
@@ -631,8 +637,7 @@ extension VigilWorkspaces {
                 return .split(.init(direction: .vertical, ratio: ratio, left: build(l), right: build(r)))
             }
         }
-        controller.surfaceTree = SplitTree(root: build(layout), zoomed: nil)
-        assertInvariants("materialize")
+        return SplitTree(root: build(layout), zoomed: nil)
     }
 
     static func leaves(_ node: Registry.Layout) -> [Int] {
@@ -883,8 +888,12 @@ extension VigilWorkspaces {
         }), let id = controller.focusedSurface?.vigilAttachId else { return {} }
         let wasKey = controller.window?.isKeyWindow == true
         return { [self] in
-            guard let name = owner(ofPane: id) else { return }
-            if controller.surfaceTree.isEmpty {
+            guard let name = owner(ofPane: id),
+                  workspaces[name]?.tabs.contains(where: { $0.panes.contains { $0.id == id } }) == true else { return }
+            if let other = liveView(attachId: id).flatMap(treeHome(of:)), other !== controller {
+                if wasKey { other.window?.makeKeyAndOrderFront(nil) }
+                focusLanding(other, on: id)
+            } else if controller.surfaceTree.isEmpty {
                 // AppKit closed the native tab window. Land in the
                 // surviving window only if the tab owned the keyboard.
                 guard wasKey, let target = members(of: name).first ?? members(of: source).first else { return }
@@ -892,9 +901,6 @@ extension VigilWorkspaces {
             } else if workspaceName(of: controller) == name {
                 if controller.surfaceTree.contains(where: { $0.vigilAttachId == id }) {
                     focusLanding(controller, on: id)
-                } else if let other = liveView(attachId: id).flatMap(treeHome(of:)) {
-                    if wasKey { other.window?.makeKeyAndOrderFront(nil) }
-                    focusLanding(other, on: id)
                 } else {
                     shapeshiftTab(name: name, anchor: id, in: controller)
                 }
@@ -904,15 +910,9 @@ extension VigilWorkspaces {
         }
     }
 
-    /// Take the mounted tab OUT of its window for a move. If the source
-    /// still has a tab, the viewport mounts it. If the source is empty, the
-    /// controller deliberately stays unclaimed with its moved tree intact;
-    /// `settleVacatedController` atomically hands that viewport to the move
-    /// target after the target owns the pane. Never an arbitrary session:
-    /// one already displayed refuses `mount` and leaves the live tree
-    /// sessionless.
-    /// Returns the tab's registry entry (dock included).
-    private func vacateMountedTab(_ controller: TerminalController, name: String) -> Registry.Tab? {
+    /// Keep a focused tab in its viewport for a direct handoff. If the
+    /// landing already has a window, the source can show its next tab.
+    private func vacateMountedTab(_ controller: TerminalController, name: String, joiningVisible: Bool = false) -> Registry.Tab? {
         let tree = controller.surfaceTree
         guard !tree.isEmpty else { return nil }
         let dock = dockMap.object(forKey: controller)
@@ -928,6 +928,9 @@ extension VigilWorkspaces {
             // A native tab window: it just closes.
             memberships.removeObject(forKey: controller)
             killController(controller)
+        } else if !joiningVisible, controller.window?.isVisible == true,
+                  let focused = controller.focusedSurface, tree.contains(where: { $0 === focused }) {
+            memberships.removeObject(forKey: controller)
         } else if let next = workspaces[name]?.tabs.first(where: { !$0.panes.isEmpty }) {
             mountCapturedTab(next, name: name, in: controller)
         } else {
@@ -936,7 +939,7 @@ extension VigilWorkspaces {
         return captured
     }
 
-    /// Finish the empty-source half of a move. The moved tree is still in
+    /// Finish the live handoff of a move. The moved tree is still in
     /// `controller`, and the target capture now claims every daemon in it.
     /// A mountable target adopts this exact viewport (no extra window, no
     /// second attach); a target already visible elsewhere keeps its home and
@@ -950,26 +953,28 @@ extension VigilWorkspaces {
               let targetSession = workspaces[target] else { return }
 
         if place(target) != .background {
-            // The moved tree is already listed at its destination. Drop
-            // the vacated tree before mirroring so it cannot become a stray.
             if controller.window?.isVisible == true, let id = controller.focusedSurface?.vigilAttachId,
                targetSession.tabs.contains(where: { $0.panes.contains { $0.id == id } }) {
-                swapTree(controller, SplitTree())
-                mirrorInto(controller, name: target, anchor: id)
+                // Keep the original views warm, exactly as a shapeshift
+                // would. Releasing this occupant again would mint a stray.
+                let runtime = TabRuntime(tree: controller.surfaceTree, dock: nil)
+                mirrorInto(controller, name: target, anchor: id, vacated: true)
+                if mirroredWorkspace(of: controller) == target {
+                    setOcclusion(false, [runtime])
+                    workspaces[target]!.held.append(runtime)
+                }
             } else {
                 killController(controller)
             }
             return
         }
-        // The registry is the durable representation of any held tabs.
-        // Release them before promoting the moved live tree, otherwise
-        // the target would have two runtime owners.
-        for runtime in targetSession.held { runtime.dock?.unmount() }
-        setOcclusion(false, targetSession.held)
-        workspaces[target]!.held = []
+        let focused = controller.focusedSurface?.vigilAttachId
         registerMember(controller, name: target)
         setOcclusion(true, views: Array(controller.surfaceTree))
-        focusLanding(controller)
+        if let tab = targetSession.tabs.first(where: { $0.paneIds.contains(focused ?? "") }), let dock = tab.dock {
+            materializeDockCapture(controller, dock) { self.resurrectConfig(name: target, pane: $0) }
+        }
+        focusLanding(controller, on: focused)
         moveLog.info("vacated viewport handed to the target", ["target": target])
     }
 
@@ -1052,7 +1057,7 @@ extension VigilWorkspaces {
         follow()
     }
 
-    private func transferPane(paneId: String, from source: String, to target: String, isDock: Bool) {
+    private func transferPane(paneId: String, from source: String, to target: String, isDock: Bool, joiningVisible: Bool = false) {
         guard workspaces[source] != nil, workspaces[target] != nil else {
             moveLog.error("pane move refused: workspace unknown here", ["pane": paneId, "source": source, "target": target])
             return
@@ -1083,7 +1088,7 @@ extension VigilWorkspaces {
             } else if let node = controller.surfaceTree.root?.node(view: view) {
                 if controller.surfaceTree.root == node {
                     // Last pane of the mounted tab: this IS a tab move.
-                    vacated = vacateMountedTab(controller, name: source)
+                    vacated = vacateMountedTab(controller, name: source, joiningVisible: joiningVisible)
                     vacatedController = controller
                 } else {
                     swapTree(controller, controller.surfaceTree.removing(node))
@@ -1166,7 +1171,7 @@ extension VigilWorkspaces {
             wear(carried, on: &tab, pane: pane.id, from: source, to: target, by: "pane moved")
             workspaces[target]!.tabs.append(tab)
         }
-        if let vacatedController {
+        if let vacatedController, !joiningVisible {
             settleVacatedController(vacatedController, movedTo: target)
         }
         moveLog.info("pane moved", ["pane": paneId, "source": source, "target": target, "dock": isDock])
@@ -1186,7 +1191,8 @@ extension VigilWorkspaces {
         let follow = landingAfterMove(from: source, of: [paneId])
         defer { follow() }
         if source != target {
-            transferPane(paneId: paneId, from: source, to: target, isDock: false)
+            let visible = liveView(attachId: anchor).flatMap(treeHome(of:)) != nil
+            transferPane(paneId: paneId, from: source, to: target, isDock: false, joiningVisible: visible)
         }
         // The transfer may have promoted the moved tab to the target’s
         // live viewport. Joining the anchor is the same operation either way.
@@ -1356,20 +1362,9 @@ extension VigilWorkspaces {
         recent.removeAll { $0 == source }
         bury(buried)
         lifecycleLog.info("merged", ["source": source, "target": target, "tabs": workspaces[target]!.tabs.count])
-        // The source's windows shapeshift to the merged target (first one)
-        // or close (the rest).
-        var first = true
-        for member in ms {
-            if first, let ghostty = ghosttyApp, members(of: target).isEmpty {
-                first = false
-                mount(target, into: member, ghostty: ghostty, anchor: member.focusedSurface?.vigilAttachId)
-            } else if member.window?.isVisible == true, let id = member.focusedSurface?.vigilAttachId {
-                swapTree(member, SplitTree())
-                mirrorInto(member, name: target, anchor: id)
-            } else {
-                killController(member)
-            }
-        }
+        // Promote the existing tree into a background target. Never
+        // rematerialize a tab that is still mounted in this very window.
+        for member in ms { settleVacatedController(member, movedTo: target) }
         for controller in members(of: target) { syncTabTitle(controller) }
         persist()
         onAttentionChange?()
