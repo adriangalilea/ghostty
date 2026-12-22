@@ -216,12 +216,12 @@ extension VigilWorkspaces {
     /// viewport's plain text (`<pane>.screen`); this surface hashes its
     /// own the same way. A difference counts only once the daemon's hash
     /// held still for a second (a spinning TUI is not a desync, and a view
-    /// is a few milliseconds behind its daemon's file at every repaint);
-    /// two such looks in a row log `!! screen mismatch` and re-sync from
-    /// the daemon. The first agreement per surface logs once, proving the
-    /// mechanism.
+    /// is a few milliseconds behind its daemon's file at every repaint) and
+    /// the daemon's own screen, asked for then, differs too; two such looks
+    /// in a row log `!! screen mismatch` and re-sync from the daemon. The
+    /// first agreement per surface logs once, proving the mechanism.
     /// One look at this view's content receipt a second from now (replacing
-    /// its pending one): a hash that held still that long is a verdict.
+    /// its pending one).
     private func settleScreen(_ view: Ghostty.SurfaceView, id: String) {
         let key = ObjectIdentifier(view)
         screenSettle[key]?.cancel()
@@ -272,38 +272,106 @@ extension VigilWorkspaces {
             return settleScreen(view, id: id)
         }
         if view.vigilScreenStrikes == 0, view.vigilScreenProvenHash == daemon { return }
-        // A verdict still pending (a strike, the grace after a re-sync) is
-        // looked at again a second later, until proven or silenced.
-        defer { if view.vigilScreenStrikes != 0, view.vigilScreenResyncs < 3 { settleScreen(view, id: id) } }
-        let mine = String(ghostty_surface_vigil_screen_hash(surface), radix: 16)
-        if mine == daemon {
-            view.vigilScreenStrikes = 0
-            view.vigilScreenProvenHash = daemon
-            if !view.vigilScreenProven { view.vigilScreenProven = true; sizeLog.info("screen in sync", ["pane": id, "hash": mine]) }
-            return
-        }
-        view.vigilScreenStrikes += 1
-        if view.vigilScreenStrikes == 2 {
-            view.vigilScreenResyncs += 1
-            if view.vigilScreenResyncs <= 2 {
-                sizeLog.error("screen mismatch; re-syncing", [
-                    "pane": id, "daemon": daemon, "view": mine, "resync": view.vigilScreenResyncs,
-                ])
-                ghostty_surface_vigil_dump(surface)
-            } else if view.vigilScreenResyncs == 3 {
-                // Leave the evidence: this view's text on disk, the
-                // daemon's one command away.
-                let out = VigilPaths.dumps.appendingPathComponent("\(id).view.txt")
-                var s = ghostty_surface_vigil_screen_text(surface)
-                if let p = s.ptr { try? String(cString: p).write(to: out, atomically: true, encoding: .utf8) }
-                ghostty_string_free(s)
-                s = .init()
-                sizeLog.error("screen mismatch persists after re-syncs; silenced", [
-                    "pane": id, "diff": "vigil-agent screen \(id) | diff - \(out.path)",
-                ])
+        let mine = viewScreenHash(surface)
+        if mine == daemon { return screenProven(view, id: id, published: daemon) }
+        // The published hash trails the pty by up to half a second (the
+        // daemon's beat), and this view does not: a screen repainted about
+        // once a second (an agent's clock) differs from its file at every
+        // look. The daemon's screen as it stands now settles it. The ask
+        // holds this view's place in `screenSettle`; a look the hash's next
+        // move sets takes it over and the answer is dropped.
+        let key = ObjectIdentifier(view)
+        let asked = DispatchWorkItem {}
+        screenSettle[key] = asked
+        Self.screenAsks.async { [weak self, weak view] in
+            let answer = Result { try Self.askDaemonScreen(id) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.screenSettle[key] === asked else { return }
+                    self.screenSettle[key] = nil
+                    guard let view, let surface = view.surface, view.vigilAttachId == id, view.vigilHost == nil else { return }
+                    self.compareScreens(view, surface: surface, id: id, before: mine, published: daemon, answer: answer)
+                }
             }
-            view.vigilScreenStrikes = -3 // grace for the dump to land
         }
+    }
+
+    /// One at a time: every ask of a pane reads the same file.
+    private static let screenAsks = DispatchQueue(label: "dev.vigil.screen-asks", qos: .utility)
+
+    private func viewScreenHash(_ surface: ghostty_surface_t) -> String {
+        String(ghostty_surface_vigil_screen_hash(surface), radix: 16)
+    }
+
+    private func screenProven(_ view: Ghostty.SurfaceView, id: String, published: String) {
+        view.vigilScreenStrikes = 0
+        view.vigilScreenProvenHash = published
+        if !view.vigilScreenProven { view.vigilScreenProven = true; sizeLog.info("screen in sync", ["pane": id, "hash": published]) }
+    }
+
+    /// The daemon's screen text as it stands at the ask (`s`, PROTOCOL.md),
+    /// which it writes before it lets the connection end.
+    nonisolated private static func askDaemonScreen(_ id: String) throws -> Data {
+        let file = VigilPaths.panes.appendingPathComponent("\(id).screen.txt")
+        try? FileManager.default.removeItem(at: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let fd = try PaneLink.connect(id, hello: "app screen")
+        do {
+            defer { PaneLink.finish(fd) }
+            try PaneLink.frame(fd, UInt8(ascii: "s"), [])
+        }
+        return try Data(contentsOf: file)
+    }
+
+    /// The daemon's text against this view, hashed on both sides of the ask:
+    /// equal to either is the same screen, and a view that moved meanwhile
+    /// decides nothing. A view that stood still and differs is a strike;
+    /// the second in a row is a mismatch.
+    private func compareScreens(
+        _ view: Ghostty.SurfaceView, surface: ghostty_surface_t, id: String, before: String, published: String, answer: Result<Data, Error>
+    ) {
+        let text: Data
+        switch answer {
+        case .success(let data): text = data
+        case .failure(let error):
+            // No daemon to compare with: its next hash asks again.
+            return sizeLog.warn("screen not compared", ["pane": id, "err": "\(error)"])
+        }
+        let daemon = String(text.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }, radix: 16)
+        let mine = viewScreenHash(surface)
+        if daemon == mine || daemon == before { return screenProven(view, id: id, published: published) }
+        // Looked at again a second later, until proven or silenced.
+        defer { if view.vigilScreenResyncs < 3 { settleScreen(view, id: id) } }
+        guard mine == before else { return }
+        view.vigilScreenStrikes += 1
+        guard view.vigilScreenStrikes == 2 else { return }
+        view.vigilScreenStrikes = -3 // grace for the dump to land
+        view.vigilScreenResyncs += 1
+        let size = ghostty_surface_size(surface)
+        let daemonSize = facts.files["panes/\(id).size"]?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if view.vigilScreenResyncs <= 2 {
+            sizeLog.error("screen mismatch; re-syncing", [
+                "pane": id, "daemon": daemon, "view": mine, "resync": view.vigilScreenResyncs,
+                "viewSize": "\(size.rows) \(size.columns)", "daemonSize": daemonSize,
+            ])
+            return ghostty_surface_vigil_dump(surface)
+        }
+        // Leave the evidence, both sides of it.
+        let ours = VigilPaths.dumps.appendingPathComponent("\(id).view.txt")
+        let theirs = VigilPaths.dumps.appendingPathComponent("\(id).daemon.txt")
+        let s = ghostty_surface_vigil_screen_text(surface)
+        let shown = s.ptr.map { String(cString: $0) } ?? ""
+        ghostty_string_free(s)
+        do {
+            try Data(shown.utf8).write(to: ours, options: .atomic)
+            try text.write(to: theirs, options: .atomic)
+        } catch {
+            sizeLog.error("a mismatch's texts could not be kept", ["pane": id, "err": "\(error)"])
+        }
+        sizeLog.error("screen mismatch persists after re-syncs; silenced", [
+            "pane": id, "daemon": daemon, "view": mine, "viewSize": "\(size.rows) \(size.columns)", "daemonSize": daemonSize,
+            "diff": "diff \(theirs.path) \(ours.path)",
+        ])
     }
 
     /// The letterboxed grid must be WHOLLY visible: a render-side scale
