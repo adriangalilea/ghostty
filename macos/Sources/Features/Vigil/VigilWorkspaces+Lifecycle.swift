@@ -450,9 +450,13 @@ extension VigilWorkspaces {
             // sidebar adopts them on click).
             let held = session.held
             lifecycleLog.info("open from held tabs: first mounted, the rest warm", ["workspace": name, "held": held.count])
-            let controller = TerminalController.newWindow(ghostty, tree: first.tree, confirmUndo: false)
-            registerMember(controller, name: name)
-            if let dock = first.dock { dockMap.setObject(dock, forKey: controller) }
+            // The tree's bounds are its room between the bars, no size for
+            // the window: it keeps the frame it is shown at.
+            let controller = TerminalController.newWindow(ghostty, tree: first.tree, confirmUndo: false, sizedToTree: false) { controller in
+                registerMember(controller, name: name)
+                if let dock = first.dock { dockMap.setObject(dock, forKey: controller) }
+                VigilBars.shared.sync(controller)
+            }
             setOcclusion(true, [first])
             workspaces[name]!.held = Array(held.dropLast())
             controller.window?.makeKeyAndOrderFront(nil)
@@ -516,10 +520,12 @@ extension VigilWorkspaces {
         // no size for a window: a view just made has the frame every
         // surface view is made with, an adopted one its pane's.
         let tree = tabTree(first, anchor: anchorView, configFor: configFor) ?? SplitTree(view: anchorView)
-        let controller = TerminalController.newWindow(ghostty, tree: tree, confirmUndo: false, sizedToTree: false)
-        registerMember(controller, name: name)
+        let controller = TerminalController.newWindow(ghostty, tree: tree, confirmUndo: false, sizedToTree: false) { controller in
+            registerMember(controller, name: name)
+            materializeDockCapture(controller, first.dock, configFor: configFor)
+            VigilBars.shared.sync(controller)
+        }
         assertInvariants("resurrect")
-        materializeDockCapture(controller, first.dock, configFor: configFor)
         // A FRESH window needs one presentation beat (a tab attached to
         // an unpresented window is born invisible); after it, the rest
         // attach together - one wait, no per-tab trickle. Sidebar mode:

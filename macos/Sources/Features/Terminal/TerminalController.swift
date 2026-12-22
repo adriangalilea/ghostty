@@ -270,6 +270,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         if let vigil {
             VigilWorkspaces.shared.registerWorkspace(
                 controller: c, name: vigil.name, cwd: vigil.cwd)
+            VigilBars.shared.sync(c)
         }
 
         // Get our parent. Our parent is the one explicitly given to us,
@@ -370,7 +371,8 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         position: NSPoint? = nil,
         confirmUndo: Bool = true,
         inheritBackgroundOpacity: Bool? = nil,
-        sizedToTree: Bool = true
+        sizedToTree: Bool = true,
+        beforeShow: (TerminalController) -> Void = { _ in }
     ) -> TerminalController {
         // Calculate the target frame based on the tree's view bounds
         // before moving into the new window
@@ -384,6 +386,11 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         if let inheritBackgroundOpacity {
             c.isBackgroundOpaque = inheritBackgroundOpacity
         }
+
+        // vigil: showing the window lays it out at once, and the size each
+        // pane gets then reaches its pty: what takes room beside the tree
+        // (the side bars) is put in before it.
+        beforeShow(c)
 
         // Showing window in current event loop works so far with dragging surface into
         // a new window, but remember to defer the cascade when you move it inside

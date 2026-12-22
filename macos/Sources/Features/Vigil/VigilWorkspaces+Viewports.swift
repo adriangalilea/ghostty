@@ -376,11 +376,22 @@ extension VigilWorkspaces {
         // empty tree schedules a blank window before there is anything to mount.
         // A view just made has the frame every surface view is made with,
         // which is no size for a window: it keeps the frame it is shown at.
-        let controller = viewport ?? TerminalController.newWindow(ghostty, tree: SplitTree(view: view), confirmUndo: false, sizedToTree: false)
-        if viewport != nil { swapTree(controller, SplitTree(view: view)) }
-        mirrorViewports.setObject(composite as NSString, forKey: controller)
-        remoteLayouts[ObjectIdentifier(controller)] = VigilSessionControl.revision([tab])
-        materializeSplits(controller, tab: tab, configFor: configFor)
+        let controller: TerminalController
+        func mirror(into controller: TerminalController) {
+            mirrorViewports.setObject(composite as NSString, forKey: controller)
+            remoteLayouts[ObjectIdentifier(controller)] = VigilSessionControl.revision([tab])
+            materializeSplits(controller, tab: tab, configFor: configFor)
+        }
+        if let viewport {
+            controller = viewport
+            swapTree(controller, SplitTree(view: view))
+            mirror(into: controller)
+        } else {
+            controller = TerminalController.newWindow(ghostty, tree: SplitTree(view: view), confirmUndo: false, sizedToTree: false) { controller in
+                mirror(into: controller)
+                VigilBars.shared.sync(controller)
+            }
+        }
         land(controller, anchor: rawAnchor, fallback: view, takeSize: rawAnchor != nil)
         remoteLog.info("remote viewport opened", ["workspace": composite, "host": VigilRemote.shared.host(device)?.name ?? device, "panes": tab.panes.count])
         NotificationCenter.default.post(name: Self.stateDidChange, object: nil)
