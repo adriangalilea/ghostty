@@ -260,7 +260,7 @@ struct PaneAccount: Equatable {
         return .plain
     }
 
-    /// The model the pane runs, as a person names it ("Opus 5.5" for
+    /// The selected model, as a person names it ("Opus 5.5" for
     /// `claude-opus-5-5`); nil until its agent said.
     var modelName: String? {
         guard let model = menu?.model else { return nil }
@@ -514,6 +514,11 @@ struct PaneAccountCard: View {
                     case .facts: Text("\(account.router) lists no account \(account.profile)").inkText(.detail)
                     case nil: Text("Reading \(account.profile)…").inkText(.detail)
                     }
+                }
+                if let model = account.menu?.reroutedTo {
+                    Text("Codex rerouted this turn to \(model).")
+                        .inkText(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let block = account.block {
                     Text(block.said).inkText(.caption).foregroundStyle(InkTone.bad.color)
