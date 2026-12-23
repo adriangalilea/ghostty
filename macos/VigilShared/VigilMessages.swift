@@ -746,7 +746,7 @@ struct VigilChatView: View {
         }
         InkConversation(messages, people: people.all, me: VigilChatPeople.you, unread: unread, focus: focus, acts: acts(byID, people)) { message in
             let standing = byID[message.id]
-            let notes = standing.map { Self.notes($0, people: people) } ?? []
+            let notes = standing.map { Self.unread($0.post.unread?.count ?? 0) + Self.notes($0, people: people) } ?? []
             let requests = (standing?.requests ?? [:]).sorted { $0.key.raw < $1.key.raw }
             let said = standing.map { one in one.deliveries.compactMap { answered[Self.key(one.post.id, $0.to)] } } ?? []
             let revokes = standing?.post.id == revocable
@@ -885,6 +885,16 @@ struct VigilChatView: View {
         }
         let order: [InkChat.Delivery] = [.awaitsApproval, .accepted, .awaitsAgent, .refused, .expired, .unknown, .handed, .recorded]
         return order.first(where: marks.contains)
+    }
+
+    /// That its writer had not read messages sent to it, so nobody takes it
+    /// for an answer to those.
+    private static func unread(_ count: Int) -> [String] {
+        switch count {
+        case 0: []
+        case 1: ["Written before reading a message sent to it"]
+        default: ["Written before reading \(count) messages sent to it"]
+        }
     }
 
     /// Why a delivery has not reached its agent, when its host said: to whom,
