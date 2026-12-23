@@ -892,10 +892,23 @@ struct VigilChatView: View {
     /// may consider is the writer's.
     private static func notes(_ standing: Messages.Standing, people: VigilChatPeople) -> [String] {
         standing.deliveries.flatMap { delivery -> [String] in
-            guard delivery.ending?.outcome != .entered else { return [] }
+            guard delivery.ending?.outcome != .entered else {
+                return ended(delivery.request).map { ["\(people.name(delivery.to)): \($0)"] } ?? []
+            }
             let consider = standing.post.by == .you ? standing.consider?[delivery.to] ?? [] : []
             let said = [delivery.ending?.said ?? delivery.said].compactMap { $0 } + consider
             return said.map { "\(people.name(delivery.to)): \($0)" }
+        }
+    }
+
+    /// That no answer is coming to a post one agent asked another. An answer
+    /// says so itself, below it in the chat, and a declined one says why.
+    private static func ended(_ request: Messages.Request?) -> String? {
+        switch request?.ending?.outcome {
+        case .failed: "stopped on a problem before answering"
+        case .turnEnded: "finished without answering"
+        case .gone: "left before answering"
+        case .answered, .declined, .withdrawn, nil: nil
         }
     }
 
