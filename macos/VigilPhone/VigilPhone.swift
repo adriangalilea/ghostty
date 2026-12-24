@@ -546,6 +546,8 @@ final class VigilPhone: ObservableObject {
         /// on its Mac (`Directory.path`, the one rule): what a row outside the
         /// tree (Pinned, Switch to, the pane screen) calls it.
         var path: String?
+        /// The label of the workspace a pane is in.
+        var workspace: String?
         /// A pane open on another Mac right now.
         var onAnotherMac: Bool = false
         /// A pane row's pane, by its id on its Mac.
@@ -618,6 +620,19 @@ final class VigilPhone: ObservableObject {
     /// which is each Mac's directory: a pin is its home's fact, whoever made
     /// it.
     var pinnedNodes: [Node] { nodes.flatMap(\.all).filter(\.pinned) }
+
+    /// Where the person's work is, whatever Mac or folded row it sits in:
+    /// the agents whose conversation moved in the last day, those that wait
+    /// or work first, then the latest to move. As many as a screen's top
+    /// half shows. A pinned pane is already above.
+    var recentNodes: [Node] {
+        let day = Date().timeIntervalSince1970 - 86400
+        func rank(_ node: Node) -> Int { node.state == .blocked ? 0 : node.state == .working ? 1 : 2 }
+        return nodes.flatMap(\.leaves)
+            .filter { !$0.pinned && $0.pane != nil && $0.glance?.parking == nil && ($0.glance?.movedAt ?? 0) > day }
+            .sorted { (rank($0), -($0.glance?.movedAt ?? 0)) < (rank($1), -($1.glance?.movedAt ?? 0)) }
+            .prefix(6).map { $0 }
+    }
 
     /// Pins a workspace, a tab or a pane, or takes its pin away: asked of
     /// its Mac, whose registry holds it. Its panes ride the top of that
@@ -1154,7 +1169,7 @@ final class VigilPhone: ObservableObject {
                                 pane: alive || parking != nil ? PaneRef(host: host, pane: p.id, title: path) : nil,
                                 rows: truth?.grid?.rows ?? 0, cols: truth?.grid?.cols ?? 0,
                                 sizeOwner: truth?.owner ?? "",
-                                path: path,
+                                path: path, workspace: s.label,
                                 onAnotherMac: truth?.lookers.contains(.mac) ?? false,
                                 paneId: p.id,
                                 pinned: p.pinned == true, pin: PinTarget(workspace: s.name, anchor: p.id, part: .pane),

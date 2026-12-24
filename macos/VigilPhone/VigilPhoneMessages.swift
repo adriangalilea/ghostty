@@ -20,7 +20,9 @@ final class VigilPhoneMessages: ObservableObject {
 
     /// Each paired host's chats, by its tether root.
     @Published private(set) var hosts: [String: VigilChats] = [:]
-    @Published private(set) var asking: [String] = []
+    /// The questions this phone can answer, and the hosts that ask them.
+    @Published private(set) var answerable: [Asks.Standing] = []
+    var asking: [String] { hosts.keys.filter { hosts[$0]?.asks.contains(where: \.standalone) == true }.sorted() }
     private var pairings: [String: String] = [:]
     private var suspended = false
     private var followers: [String: Task<Void, Never>] = [:]
@@ -110,8 +112,8 @@ final class VigilPhoneMessages: ObservableObject {
     func chats(_ root: String) -> VigilChats? { hosts[root] }
 
     private func remark() {
-        let asking = hosts.keys.filter { hosts[$0]?.asks.isEmpty == false }.sorted()
-        if asking != self.asking { self.asking = asking }
+        let answerable = asking.flatMap { hosts[$0]?.asks.filter(\.standalone) ?? [] }
+        if answerable != self.answerable { self.answerable = answerable }
         let unreadByPane = hosts.mapValues(\.marks.unread), waitingByPane = hosts.mapValues(\.marks.waiting)
         let unread = hosts.values.reduce(0) { $0 + $1.unread }
         if unreadByPane != marks.unreadByPane { marks.unreadByPane = unreadByPane }
@@ -139,26 +141,59 @@ final class VigilPhoneMessages: ObservableObject {
     }
 }
 
-/// Visible above either phone tab while an admitted Mac has a question.
+/// One line above either phone tab while a question can be answered here,
+/// its cards a tap away: they never take the screen from what the person
+/// is doing. One Authz carries is Authz's to show, never repeated here.
 struct PhonePendingQuestions: View {
     @ObservedObject private var store = VigilPhoneMessages.shared
     @ObservedObject private var phone = VigilPhone.shared
+    @State private var open = false
 
     var body: some View {
-        if !store.asking.isEmpty {
+        if let first = store.answerable.first {
+            Button { open = true } label: {
+                InkInline(.gap(.sm)) {
+                    Image(systemName: "eye.fill").ink(.size(.sm).ink(.color(.needsYou)))
+                    Text(first.ask.request.asks.first?.question ?? "A question for you").ink().lineLimit(1)
+                    Spacer(minLength: 0)
+                    if store.answerable.count > 1 {
+                        Text("1 of \(store.answerable.count)").ink(.detail).lineLimit(1).fixedSize()
+                    }
+                    Image(systemName: "chevron.right").ink(.caption.ink(.muted))
+                }
+                .ink(.pad(.horizontal, .md).pad(.vertical, .sm))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(.bar)
+            .accessibilityHint("Shows what waits for your answer")
+            .sheet(isPresented: $open) { PhoneQuestionsSheet() }
+        }
+    }
+}
+
+/// Every question that can be answered here, of every Mac.
+private struct PhoneQuestionsSheet: View {
+    @ObservedObject private var store = VigilPhoneMessages.shared
+    @ObservedObject private var phone = VigilPhone.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
             ScrollView {
                 InkStack(.page) {
                     ForEach(store.asking, id: \.self) { root in
                         if let chats = store.hosts[root], let host = phone.hosts.first(where: { $0.id == root }) {
-                            VigilQuestions(chats: chats, mac: host.name) { request in
+                            VigilQuestions(chats: chats, mac: host.name, relayed: false) { request in
                                 phone.receipts.info("asks", "question appeared", ["request": request, "mac": host.name])
                             }
                         }
                     }
                 }
             }
-            .frame(maxHeight: 300)
-            .background(.bar)
+            .navigationTitle("Questions")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Later") { dismiss() } } }
         }
     }
 }

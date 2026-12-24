@@ -197,6 +197,8 @@ struct HomeView: View {
                 }
                 let pinned = model.pinnedNodes
                 if !pinned.isEmpty { PinnedList(nodes: pinned) }
+                let recent = model.recentNodes
+                if !recent.isEmpty { RecentList(nodes: recent) }
                 ForEach(tree) { node in
                     TreeNodeView(node: node, depth: 0)
                 }
@@ -289,6 +291,51 @@ struct PinnedList: View {
         }
         .opacity(ParkedFade.of(node.leaves.map { $0.glance?.parking }))
         .contentShape(Rectangle())
+    }
+}
+
+/// The agents the person was last at, on any Mac (`recentNodes`): each by
+/// its state, its name, what they last asked it (an agent names itself, so
+/// its name alone may say nothing to them), its workspace and when it moved.
+struct RecentList: View {
+    let nodes: [VigilPhone.Node]
+    @EnvironmentObject private var model: VigilPhone
+
+    var body: some View {
+        InkStack(.step.gap(.sm)) {
+            Label("Recent", systemImage: "clock").ink(.label.ink(.muted))
+            ForEach(nodes) { node in
+                if let ref = node.pane {
+                    NavigationLink(value: ref) { row(node) }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func row(_ node: VigilPhone.Node) -> some View {
+        InkInline(.gap(.sm)) {
+            Image(systemName: (node.state ?? .idle).symbol)
+                .ink(.detail.weight(.semibold).ink(.color((node.state ?? .idle).hue)))
+                .accessibilityLabel(node.words)
+            InkStack(.gap(.xs)) {
+                Text(node.title).ink().lineLimit(1)
+                if let prompt = node.glance?.prompt { Text(prompt).ink(.detail).lineLimit(1) }
+                Text([node.workspace, model.hosts.count > 1 ? model.host(of: node)?.name : nil,
+                      node.glance?.movedAt.map(PaneGlance.ago)]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .ink(.caption).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+extension PaneGlance {
+    /// How long ago, said plainly: last words are the past, and an hour-old
+    /// line must not pass for one said now.
+    static func ago(_ time: Double) -> String {
+        Date(timeIntervalSince1970: time).formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
     }
 }
 
@@ -861,11 +908,19 @@ struct GlanceRow<AccountLabel: View, Marks: View>: View {
                         .accessibilityLabel("A fork of another conversation")
                 }
                 marks()
+                if !speaks, let moved = glance.movedAt {
+                    Text(PaneGlance.ago(moved)).ink(.caption).lineLimit(1).fixedSize()
+                }
             }
             // Under the name, the glyph's column clear.
-            card.padding(.leading, Self.glyph + Self.gap)
+            if speaks { card.padding(.leading, Self.glyph + Self.gap) }
         }
     }
+
+    /// Whether the row has news: it waits, works, or ended something not
+    /// seen yet. One at rest or parked is its name and when it last moved,
+    /// so the tree is scanned and what is live in it stands out.
+    private var speaks: Bool { glance.parking == nil && state != .idle }
 
     /// The pane's conversation at a glance, in its order, each part only
     /// when the glance has it: what you last asked (on the right, as the
@@ -886,7 +941,7 @@ struct GlanceRow<AccountLabel: View, Marks: View>: View {
             }
             if let said = glance.said {
                 MarkdownView(said)
-                    .markdownStyle(.detail.ink(.strong), lines: 18)
+                    .markdownStyle(.detail.ink(.strong), lines: 6)
             }
             // What it asks you (blocked) or runs (a tool call), its first line.
             if state == .blocked {
@@ -908,7 +963,7 @@ struct GlanceRow<AccountLabel: View, Marks: View>: View {
                     Spacer(minLength: 0)
                     // Last words are the past: an hour-old line must not
                     // pass for one said now.
-                    if glance.said != nil, let at = glance.saidAt { Text(Self.ago(at)) }
+                    if glance.said != nil, let at = glance.saidAt { Text(PaneGlance.ago(at)) }
                 }
                 .lineLimit(1)
             }
@@ -917,12 +972,6 @@ struct GlanceRow<AccountLabel: View, Marks: View>: View {
 
     private var hasFooter: Bool {
         glance.context != nil || (glance.said != nil && glance.saidAt != nil)
-    }
-
-    /// How long ago, said plainly: last words are the past, and an hour-old
-    /// line must not pass for one said now.
-    static func ago(_ time: Double) -> String {
-        Date(timeIntervalSince1970: time).formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
     }
 }
 
