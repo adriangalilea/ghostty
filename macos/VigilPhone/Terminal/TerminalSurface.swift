@@ -629,8 +629,14 @@ final class TerminalSurface: UIView, ObservableObject {
     /// app decides (re-dial, drop).
     var onStreamEnd: (() -> Void)?
 
-    func streamDidEnd(exitCode: Int, runtimeMs: Int) {
-        receipt("stream ended", ["exit": exitCode, "runtime": Duration.milliseconds(runtimeMs)])
+    /// The attach's stream opened or was lost. A lost one is not made again
+    /// by the core (its descriptor was the app's): this view is over, and
+    /// its owner dials a new one.
+    func transportDidChange() {
+        guard let surface else { return }
+        let status = ghostty_surface_vigil_transport_status(surface)
+        guard status.state == 2 else { return }
+        receipt("stream ended", ["queued": Int(status.pending_bytes), "written": Int(status.written_bytes)])
         onStreamEnd?()
     }
 

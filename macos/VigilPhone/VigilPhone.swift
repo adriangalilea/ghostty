@@ -1564,14 +1564,15 @@ final class VigilPhone: ObservableObject {
     /// screen's included. A dial in flight holds its slot, or every row of a fresh tree
     /// passes the check at zero and dials at once.
     static let surfaceCap = 6
-    private var dialing = Set<String>()
+    private var dialing: [String: Task<TerminalSurface, Error>] = [:]
 
-    /// The surface for a pane, dialing one if none exists. `nil` when the
-    /// cap is reached (rows show a placeholder; the screen always gets
-    /// one: it evicts an idle row's surface).
+    /// The surface for a pane, dialing one if none exists; whoever asks
+    /// during a dial waits for that one. `nil` when the cap is reached (rows
+    /// show a placeholder; the screen always gets one: it evicts an idle
+    /// row's surface).
     func surface(for ref: PaneRef, app: ghostty_app_t, screen: Bool) async throws -> TerminalSurface? {
         if let existing = surfaces[ref.pane], existing.surface != nil { return existing }
-        guard !dialing.contains(ref.pane) else { return nil }
+        if let dial = dialing[ref.pane] { return try await dial.value }
         if surfaces.count + dialing.count >= Self.surfaceCap {
             guard screen, let victim = surfaces.keys.first(where: { $0 != ref.pane && $0 != presenting?.pane }) else {
                 receipts.info("surface", "cap reached; not shown", ["pane": ref.pane, "cap": Self.surfaceCap])
@@ -1580,8 +1581,13 @@ final class VigilPhone: ObservableObject {
             receipts.info("surface", "cap reached; evicted for the screen", ["pane": victim, "for": ref.pane])
             endSurface(victim)
         }
-        dialing.insert(ref.pane)
-        defer { dialing.remove(ref.pane) }
+        let dial = Task { try await self.dial(ref, app: app, screen: screen) }
+        dialing[ref.pane] = dial
+        defer { dialing[ref.pane] = nil }
+        return try await dial.value
+    }
+
+    private func dial(_ ref: PaneRef, app: ghostty_app_t, screen: Bool) async throws -> TerminalSurface {
         let fd = try await attach(ref.host, pane: ref.pane, preview: !screen)
         let view = TerminalSurface(app, pane: ref.pane, stream: fd)
         view.onStreamEnd = { [weak self, weak view] in

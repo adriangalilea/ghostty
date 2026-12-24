@@ -92,16 +92,14 @@ final class TerminalCore: ObservableObject {
         case GHOSTTY_ACTION_RENDERER_HEALTH:
             let healthy = action.action.renderer_health == GHOSTTY_RENDERER_HEALTH_HEALTHY
             DispatchQueue.main.async { view.rendererHealth(healthy) }
-        case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
-            let exited = action.action.child_exited
-            DispatchQueue.main.async {
-                view.streamDidEnd(exitCode: Int(exited.exit_code), runtimeMs: Int(exited.timetime_ms))
-            }
+        case GHOSTTY_ACTION_VIGIL_TRANSPORT:
+            // The attach says only that its stream moved (opened, waits,
+            // lost); the view reads how it stands.
+            DispatchQueue.main.async { view.transportDidChange() }
         case GHOSTTY_ACTION_PWD, GHOSTTY_ACTION_MOUSE_SHAPE, GHOSTTY_ACTION_MOUSE_VISIBILITY,
              GHOSTTY_ACTION_MOUSE_OVER_LINK, GHOSTTY_ACTION_RING_BELL, GHOSTTY_ACTION_SIZE_LIMIT,
              GHOSTTY_ACTION_INITIAL_SIZE, GHOSTTY_ACTION_PROGRESS_REPORT, GHOSTTY_ACTION_COLOR_CHANGE,
-             GHOSTTY_ACTION_CONFIG_CHANGE, GHOSTTY_ACTION_SELECTION_CHANGED, GHOSTTY_ACTION_SCROLLBAR,
-             GHOSTTY_ACTION_VIGIL_TRANSPORT:
+             GHOSTTY_ACTION_CONFIG_CHANGE, GHOSTTY_ACTION_SELECTION_CHANGED, GHOSTTY_ACTION_SCROLLBAR:
             return false
         default:
             log.info("action refused", ["tag": Int(action.tag.rawValue)])

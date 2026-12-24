@@ -1113,6 +1113,11 @@ struct PanePreview: View {
             surfaceView = nil
             Task { await load() }
         }
+        // Its Mac is followed again: a dial that failed meanwhile is made now.
+        .onChange(of: model.reachable(ref.host)) { _, reachable in
+            guard reachable, wanted, surfaceView?.surface == nil else { return }
+            Task { await load() }
+        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(HomeView.treeSpace)) } action: { model.rowFrame(ref, $0) }
         .onDisappear { model.rowDisappeared(ref) }
     }
@@ -1610,7 +1615,12 @@ struct PaneScreen: View {
             }
         }
         .onChange(of: node, initial: true) { _, _ in model.refreshParkDrafts(current) }
-        .onChange(of: model.reachable(current.host)) { _, _ in model.refreshParkDrafts(current) }
+        .onChange(of: model.reachable(current.host)) { _, reachable in
+            model.refreshParkDrafts(current)
+            // Its Mac is followed again: a terminal with no stream dials now.
+            guard reachable, mode == .terminal, surfaceView?.surface == nil else { return }
+            Task { await enter(current, claim: true) }
+        }
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar { toolbar }
@@ -1872,6 +1882,7 @@ struct PaneScreen: View {
             view.accessory = makeAccessory(for: view)
             view.attended = parked == nil
             surfaceView = view
+            error = nil
             if claim && parked == nil { setOwnSize(true) }
             // Opened by an activity's Reply: the terminal's own keyboard comes up.
             if parked == nil, model.typeInto == ref { model.typeInto = nil; view.keyboardWanted = true }
@@ -1879,6 +1890,13 @@ struct PaneScreen: View {
             guard entryGeneration == generation, screenVisible else { return }
             self.error = "\(error)"
             model.receipts.error("pane", "attach failed", ["pane": ref.pane, "err": error])
+            // What the Mac refused (no such pane) stays said. A Mac not
+            // reached is dialed again for as long as this pane is on screen:
+            // nothing on the phone says when its network carries again.
+            if case WireError.refused = error { return }
+            try? await Task.sleep(for: .seconds(2))
+            guard entryGeneration == generation, current == ref else { return }
+            await enter(ref, claim: claim)
         }
     }
 
