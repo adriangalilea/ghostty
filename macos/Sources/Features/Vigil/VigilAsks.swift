@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import AuthzContract
+import Ink
 import SwiftUI
 import VigilWire
 
@@ -62,23 +63,14 @@ struct VigilAsksRow: View {
 
     var body: some View {
         let said = asks.said
-        HStack(spacing: 5) {
-            Circle()
-                .fill(said.reaches ? Color.accentColor : Color.orange)
-                .frame(width: 6, height: 6)
-            Text(said.text)
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            if asks.authz != nil {
-                Button("Authz") { asks.openAuthz() }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 9, weight: .medium))
-            }
+        InkInline(.gap(.xs)) {
+            Image(systemName: "circle.fill").imageScale(.small)
+                .ink(.size(.xs).ink(said.reaches ? .tint : .tone(.warn)))
+            Text(said.text).ink(.caption).lineLimit(1)
+            Spacer(minLength: 0)
+            if asks.authz != nil { Button("Authz") { asks.openAuthz() }.buttonStyle(.ink) }
         }
-        .help(said.why)
+        .inkTip(said.why)
     }
 }
 #endif

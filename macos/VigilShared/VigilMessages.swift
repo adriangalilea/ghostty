@@ -1,6 +1,7 @@
 import Foundation
 import GitViews
 import Ink
+import InkChat
 import MarkdownText
 import SwiftUI
 import VigilWire
@@ -478,21 +479,14 @@ struct VigilChatList: View {
         let people = VigilChatPeople(rows: chats.rows)
         let listed = chats.rows.filter { $0.summary.isYours == yours }
         VStack(spacing: 0) {
-            Picker("Chats", selection: $yours) {
-                Text("Yours").tag(true)
-                Text("Between agents").tag(false)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, .inkGap)
-            .padding(.vertical, 6)
+            InkTabs($yours, [InkTab("Yours", true), InkTab("Between agents", false)])
+                .accessibilityLabel("Chats")
+                .ink(.pane)
             if case .unreachable(let why) = chats.reach {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label("Can't reach this host's chats yet", systemImage: "antenna.radiowaves.left.and.right.slash").font(.headline)
-                    Text(why).inkText(.detail)
+                InkStack(.pane) {
+                    Label("Can't reach this host's chats yet", systemImage: "antenna.radiowaves.left.and.right.slash").ink(.heading)
+                    Text(why).ink(.detail)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.inkGap)
             }
             if let dismiss = chats.host.dismiss {
                 ForEach(chats.notices, id: \.key) { kept in VigilKeptNotice(kept: kept, chats: chats, dismiss: dismiss) }
@@ -503,8 +497,8 @@ struct VigilChatList: View {
                 selection: $selection, people: people.all, me: VigilChatPeople.you, picture: { people.picture($0) },
                 empty: {
                     switch chats.reach {
-                    case .reached: Text(yours ? "Nothing for you" : "No agents are writing to each other").inkText(.detail)
-                    case .waiting: Text("Reaching this host's chats…").inkText(.detail)
+                    case .reached: InkEmpty(yours ? "Nothing for you" : "No agents are writing to each other", symbol: "bubble.left.and.bubble.right")
+                    case .waiting: InkEmpty("Reaching this host's chats", busy: true)
                     case .unreachable: EmptyView()
                     }
                 })
@@ -539,30 +533,25 @@ struct VigilNameWaits: View {
 
     var body: some View {
         if !waits.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(waits) { wait in row(wait) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, .inkGap)
-            .padding(.top, .inkGap)
+            InkStack(.pane) { ForEach(waits) { wait in row(wait) } }
         }
     }
 
     private func row(_ wait: Messages.NameWait) -> some View {
         let writer = wait.by == .you ? "You" : chats.waitWriters.first { $0.member == wait.by }?.name ?? wait.by.raw
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline) {
-                Label("Waits for @\(wait.name)", systemImage: "hourglass").font(.headline)
-                Spacer()
+        return InkStack(.gap(.sm)) {
+            InkInline {
+                Label("Waits for @\(wait.name)", systemImage: "hourglass").ink(.heading)
+                Spacer(minLength: 0)
                 Button("Withdraw") { withdraw(wait) }
                     .buttonStyle(.ink)
                     .disabled(withdrawing.contains(wait.id))
                     .inkTip("take it back: nobody will be given it")
             }
-            Text(InkChat.line(of: wait.say.words)).lineLimit(2)
+            Text(InkChat.line(of: wait.say.words)).ink(.body).lineLimit(2)
             Text("\(writer) wrote it at \(Messages.clock(wait.at, zone: .current)). Nobody wears @\(wait.name) yet: whoever is given the name next gets it, told when it was written.")
-                .inkText(.detail)
-            if let why = failed[wait.id] { Text("Not withdrawn: \(why)").inkText(.detail) }
+                .ink(.detail)
+            if let why = failed[wait.id] { InkNote("Not withdrawn: \(why)", .error) }
         }
     }
 
@@ -586,7 +575,7 @@ struct VigilChat: View {
         let row = chats.rows.first { $0.id.raw == chosen }
         let people = VigilChatPeople(rows: chats.rows)
         InkChat(
-            title: row.map { people.title($0.summary.chat) },
+            row.map { people.title($0.summary.chat) },
             detail: row.flatMap { Self.detail($0.summary.chat, people: people) },
             open: row != nil
         ) {
@@ -631,7 +620,7 @@ struct VigilPaneChat: View {
         let row = bound.flatMap { id in chats.rows.first { $0.id == id } }
         let agent = chats.agent(inPane: pane)?.name
         InkChat.Column(
-            title: row.map { people.title($0.summary.chat) } ?? agent ?? "This pane",
+            row.map { people.title($0.summary.chat) } ?? agent ?? "This pane",
             detail: bound.map { "Chat \($0.raw.prefix(8))" + (with.count > 1 ? " · one of \(with.count) with this agent" : "") }
         ) {
             if let head { head }
@@ -642,16 +631,17 @@ struct VigilPaneChat: View {
             } else {
                 InkConversation([], people: people.all, me: VigilChatPeople.you, empty: {
                     switch chats.reach {
-                    case .reached: Text("No chat with this pane's agent yet. What you write starts one.").inkText(.detail)
-                    case .waiting: Text("Reaching this host's chats…").inkText(.detail)
-                    case .unreachable(let why): Text("Can't reach this host's chats yet: \(why)").inkText(.detail)
+                    case .reached: InkEmpty("No chat with this pane's agent yet", detail: "What you write starts one.", symbol: "bubble.left")
+                    case .waiting: InkEmpty("Reaching this host's chats", busy: true)
+                    case .unreachable(let why):
+                        InkEmpty("Can't reach this host's chats yet", detail: why, symbol: "antenna.radiowaves.left.and.right.slash")
                     }
                 })
                 InkComposer(text: $draft, prompt: "Message \(agent ?? "this pane's agent")", blocked: failure, cancel: { failure = nil }) { start($0) }
             }
         } tools: {
             if with.count > 1 {
-                Menu {
+                InkToolMenu("this agent's other chats", symbol: "bubble.left.and.bubble.right") {
                     ForEach(with) { other in
                         Button {
                             bound = other.id
@@ -659,12 +649,7 @@ struct VigilPaneChat: View {
                             Label(people.title(other.summary.chat), systemImage: other.id == bound ? "checkmark" : "bubble.left")
                         }
                     }
-                } label: {
-                    Image(systemName: "bubble.left.and.bubble.right")
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .inkTip("this agent's other chats")
             }
         }
         // Chosen once, when the pane's chats are first known: what arrives
@@ -742,7 +727,7 @@ struct VigilChatView: View {
         let unread = posts.first { ($0.post.position ?? 0) > read && $0.post.by != .you }?.post.id.raw
         let focus = onWaiting ? posts.first { $0.requests != nil }?.post.id.raw : nil
         if page?.before != nil {
-            Button("Earlier posts") { chats.earlier(chat) }.buttonStyle(.ink).padding(.vertical, 4)
+            Button("Earlier posts") { chats.earlier(chat) }.buttonStyle(.ink).ink(.pad(.vertical, .xs))
         }
         InkConversation(messages, people: people.all, me: VigilChatPeople.you, unread: unread, focus: focus, acts: acts(byID, people)) { message in
             let standing = byID[message.id]
@@ -751,7 +736,7 @@ struct VigilChatView: View {
             let said = standing.map { one in one.deliveries.compactMap { answered[Self.key(one.post.id, $0.to)] } } ?? []
             let revokes = standing?.post.id == revocable
             let under = !notes.isEmpty || !requests.isEmpty || !said.isEmpty || revokes
-            VStack(alignment: .leading, spacing: 6) {
+            InkStack(.gap(.sm)) {
                 VigilMessageWords(
                     id: message.id, words: message.words,
                     place: standing.flatMap { $0.post.mentionPlace(pane: people.pane($0.post.by)) }, host: host, open: open)
@@ -775,9 +760,9 @@ struct VigilChatView: View {
                             }, pressedByPerson: host.pressedByPerson)
                     }
                     if requests.isEmpty {
-                        ForEach(said, id: \.self) { Text($0).inkText(.detail) }
+                        ForEach(said, id: \.self) { Text($0).ink(.detail) }
                     }
-                    ForEach(notes, id: \.self) { Text($0).inkText(.detail) }
+                    ForEach(notes, id: \.self) { Text($0).ink(.detail) }
                     if revokes, let lasting = standing.standing?.min(by: { $0.key.raw < $1.key.raw }) {
                         VigilLastingAnswer(until: lasting.value) {
                             revoke(.revoke(post: standing.post.id, to: lasting.key), on: Self.key(standing.post.id, lasting.key))
@@ -791,11 +776,11 @@ struct VigilChatView: View {
             DiffView(old: before, new: after).diffLineNumbers(.hidden)
         } empty: {
             if let why = chats.failures[chat] {
-                Text("This chat could not be read: \(why)").inkText(.detail)
+                InkEmpty("This chat could not be read", detail: why, tone: .bad)
             } else if page == nil {
-                Text("Reading this chat…").inkText(.detail)
+                InkEmpty("Reading this chat", busy: true)
             } else {
-                Text("Nothing said here yet.").inkText(.detail)
+                InkEmpty("Nothing said here yet", symbol: "bubble.left")
             }
         }
         .onAppear { chats.show(chat) }
@@ -816,13 +801,13 @@ struct VigilChatView: View {
                     try await acted(.answerChat(chat, press.answer, shown: press.shown, authenticated: press.ownerAuthenticated), on: chat.raw)
                 }, pressedByPerson: host.pressedByPerson
             )
-            .padding(8)
+            .ink(.pad(.sm))
         }
         // What the host asks about the pane of the one agent this chat is with.
         ForEach(asks(page, people)) { ask in
             let run = host.answer
             VigilAsk(standing: ask, answer: { press in try await run(press) }, pressedByPerson: host.pressedByPerson)
-                .padding(8)
+                .ink(.pad(.sm))
         }
         InkComposer(
             text: $draft, prompt: "Message \(page.map { people.title($0.chat) } ?? "this chat")",

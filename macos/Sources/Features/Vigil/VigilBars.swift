@@ -565,33 +565,21 @@ struct VigilSidebarToggle: View {
     @AppStorage(VigilSidebarSize.key) private var fontSize = VigilSidebarSize.compact
 
     var body: some View {
-        HStack(spacing: 6) {
-            Button(action: action) {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(on ? .primary : .secondary)
-                    .frame(width: 18, height: 18)
-                    .background(Circle().fill(Color.primary.opacity(on ? 0.18 : 0.08)))
-            }
-            .buttonStyle(.plain)
-            .help(on
-                ? "Hide the sidebar (⌘⇧B focuses it for keyboard navigation)."
-                : "Show the sidebar: every workspace, its tabs, its panes, what they run. ⌘⇧B summons it with the keyboard; arrows move, enter lands, esc returns.")
-            Button { sizing.toggle() } label: {
-                Image(systemName: "textformat.size")
-                    .font(.system(size: 12))
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Sidebar size")
-            .help("Sidebar size: scale text and rows together")
+        InkInline(.gap(.xs)) {
+            Button("Sidebar", systemImage: "sidebar.left", action: action)
+                .buttonStyle(.ink(.tool, on: on))
+                .inkTip(on
+                    ? "Hide the sidebar (⌘⇧B focuses it for keyboard navigation)."
+                    : "Show the sidebar: every workspace, its tabs, its panes, what they run. ⌘⇧B summons it with the keyboard; arrows move, enter lands, esc returns.")
+            Button("Sidebar size", systemImage: "textformat.size") { sizing.toggle() }
+            .buttonStyle(.tool)
+            .inkTip("Sidebar size: scale text and rows together")
             .disabled(!on)
             // Reserve its slot so hiding the sidebar never moves the toggle.
             .opacity(on ? 1 : 0)
             .accessibilityHidden(!on)
             .popover(isPresented: $sizing, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 12) {
+                InkStack(.page) {
                     // The size said beside its name, as a share of the compact one.
                     InkValue(
                         "Sidebar size", $fontSize, in: VigilSidebarSize.range, step: 1,
@@ -600,21 +588,20 @@ struct VigilSidebarToggle: View {
                         .track(
                             minimum: .symbol("textformat.size.smaller"),
                             maximum: .symbol("textformat.size.larger"), readout: .always))
-                    HStack {
+                    InkInline {
                         Button("Reset") { VigilSidebarSize.reset() }
+                            .buttonStyle(.ink)
                             .disabled(fontSize == VigilSidebarSize.compact)
-                        Spacer()
-                        Text("⌘⇧B, then ⌘+ / ⌘−")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        Text("⌘⇧B, then ⌘+ / ⌘−").ink(.detail)
                     }
                 }
-                .padding(16)
-                .frame(width: 260)
+                .frame(width: 280)
             }
         }
         .padding(.leading, 8)
         .frame(height: 28)
+        .vigilLook()
         .onChange(of: on) { _, shown in if !shown { sizing = false } }
     }
 }

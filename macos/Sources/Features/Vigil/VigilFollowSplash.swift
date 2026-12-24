@@ -1,4 +1,5 @@
 import AppKit
+import Ink
 import SwiftUI
 
 /// The auto-follow arrival splash: a pill naming the session the viewport
@@ -65,17 +66,12 @@ enum VigilFollowSplash {
         let text: String
 
         var body: some View {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.right.to.line")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Text(text)
-                    .font(.system(size: 12, weight: .semibold))
+            InkInline(.gap(.sm)) {
+                Image(systemName: "arrow.right.to.line").ink(.ink(.muted))
+                Text(text).ink(.body.weight(.semibold))
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 7)
-            .background(.ultraThickMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Color.primary.opacity(0.15), lineWidth: 1))
+            .inkFloating(.float.radius(.capsule))
+            .vigilLook()
         }
     }
 }

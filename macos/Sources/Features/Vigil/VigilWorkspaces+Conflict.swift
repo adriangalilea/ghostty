@@ -22,12 +22,11 @@ struct ConflictColumns: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            InkInline {
                 Capsule().fill(.secondary).frame(width: Self.gutter + Self.longest, height: 3)
-                Text("The same on both").inkText(.eyebrow)
-                Text(PaneConflict.size(conflict.shared)).inkText(.detail)
+                Text("The same on both").ink(.label)
+                Text(PaneConflict.size(conflict.shared)).ink(.detail)
             }
-            .padding(.bottom, 2)
             branch(hereName, conflict.here, whole: true, last: false)
             branch(conflict.mac, conflict.there, whole: conflict.whole, last: true)
         }
@@ -44,7 +43,7 @@ struct ConflictColumns: View {
     }
 
     private func branch(_ name: String, _ side: PaneConflict.Side, whole: Bool, last: Bool) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        InkInline(align: .top) {
             // The turn off the shared line, then the copy's own stretch.
             Canvas { context, size in
                 let ink = GraphicsContext.Shading.style(side.silent ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.tint))
@@ -63,20 +62,13 @@ struct ConflictColumns: View {
             }
             .frame(width: Self.gutter + Self.longest)
             .frame(maxHeight: .infinity)
-            VStack(alignment: .leading, spacing: .inkGap) {
-                Text(name).inkText(.eyebrow)
-                Text(wrote(side)).inkText(.detail).fixedSize(horizontal: false, vertical: true)
+            InkStack(.pad(.vertical, .edge).wide()) {
+                Text(name).ink(.label)
+                Text(wrote(side)).ink(.detail).fixedSize(horizontal: false, vertical: true)
                 fact("Last asked", side.prompt)
                 fact("Last said", side.said)
-                if !whole {
-                    Label("Not all of it has arrived here: it does when \(name) is back.", systemImage: "exclamationmark.triangle.fill")
-                        .inkText(.detail).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                if !whole { InkNote("Not all of it has arrived here: it does when \(name) is back.", .warning) }
             }
-            .padding(.top, 10)
-            .padding(.bottom, 12)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         // As tall as its words, the drawing beside them the same height.
         .fixedSize(horizontal: false, vertical: true)
@@ -84,9 +76,9 @@ struct ConflictColumns: View {
 
     @ViewBuilder private func fact(_ name: String, _ words: String?) -> some View {
         if let words {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name).inkText(.detail)
-                Text(words).inkText(.body).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            InkStack(.gap(.xs)) {
+                Text(name).ink(.detail)
+                Text(words).ink(.body).lineLimit(3).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -133,7 +125,7 @@ extension VigilWorkspaces {
         // A choice says why it starts where it does.
         alert.informativeText = conflict.meaning(here: here) + (conflict.obvious == nil ? " " + conflict.leaningWhy(here: here) : "")
             + " Whichever goes on, the other is kept aside (vigil conflicts --kept)."
-        let columns = NSHostingView(rootView: ConflictColumns(conflict: conflict, hereName: here.capitalized))
+        let columns = NSHostingView(rootView: ConflictColumns(conflict: conflict, hereName: here.capitalized).vigilLook())
         columns.frame = NSRect(origin: .zero, size: NSSize(width: ConflictColumns.width, height: min(columns.fittingSize.height, 380)))
         alert.accessoryView = columns
         // The first button is what Return takes: the obvious copy, else the

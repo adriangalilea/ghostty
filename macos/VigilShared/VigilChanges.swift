@@ -1,6 +1,7 @@
 import Foundation
 import GitKit
 import GitViews
+import Ink
 import SwiftUI
 import VigilWire
 
@@ -97,7 +98,8 @@ struct VigilChanges: View {
             if opening == nil, edits != nil || repos != nil { picker }
             Group {
                 if let failure {
-                    GitStateView(.failed(Unread(description: failure), retry: { Task { await load() } }))
+                    InkEmpty("Changes not read", detail: failure, tone: .bad,
+                             action: InkAction("Try again", work: { await load() }))
                 } else {
                     switch shown {
                     case .edits:
@@ -127,11 +129,11 @@ struct VigilChanges: View {
                             shown = .repo(root)
                         }
                     case nil:
-                        GitStateView(.loading("Reading the edits"))
+                        InkEmpty("Reading the edits", busy: true)
                     }
                 }
             }
-            .frame(maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onQuote { quote($0) }
         .task { await load() }
@@ -160,28 +162,19 @@ struct VigilChanges: View {
 
     private var picker: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                chip(.edits, "Edits", symbol: "sparkles", count: edits.map { $0.files.count + $0.more })
-                ForEach(roots, id: \.self) { root in
-                    let mine = repos?.first { $0.root == root }
-                    chip(.repo(root), (root as NSString).lastPathComponent,
-                         symbol: mine?.edits != nil ? "arrow.triangle.branch" : "folder", count: nil)
-                }
-                chip(.open, "Open…", symbol: "folder.badge.plus", count: nil)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            InkTabs(
+                Binding(get: { shown ?? .edits }, set: { shown = $0 }),
+                [InkTab("Edits", Shown.edits, symbol: "sparkles", count: edits.map { $0.files.count + $0.more })]
+                    + roots.map { root in
+                        let mine = repos?.first { $0.root == root }
+                        return InkTab((root as NSString).lastPathComponent, .repo(root),
+                                      symbol: mine?.edits != nil ? "arrow.triangle.branch" : "folder")
+                    }
+                    + [InkTab("Open…", .open, symbol: "folder.badge.plus")],
+                labelsBesideSymbols: true
+            )
+            .ink(.pad(.edge))
         }
-    }
-
-    private func chip(_ target: Shown, _ title: String, symbol: String, count: Int?) -> some View {
-        Button {
-            shown = target
-        } label: {
-            Label(count.map { "\(title) \($0)" } ?? title, systemImage: symbol)
-        }
-        .buttonStyle(.bordered)
-        .tint(shown == target ? .accentColor : .secondary)
     }
 
     /// Why something was not read, in the link's words.
@@ -225,25 +218,23 @@ private struct EditsView: View {
     /// Each file, its edits and when the last came; a tap opens the
     /// conversation on that edit where the host has one.
     private var files: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        InkStack(.gap(.sm)) {
             Button {
-                withAnimation(.snappy(duration: 0.2)) { listed.toggle() }
+                withAnimation(.inkSettle) { listed.toggle() }
             } label: {
                 Label(listed ? "Hide the files" : "Each file's edits",
                       systemImage: listed ? "chevron.down" : "chevron.right")
-                    .font(.footnote)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.tint)
+            .buttonStyle(.ink(.button.fill(.clear).material(.flat)))
             if listed {
                 // A list that keeps the diff on screen under it.
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    InkStack(.rows, lazy: true) {
                         ForEach(edits.files, id: \.path) { file in
                             if let last = file.edits.last {
                                 if let show {
                                     Button { show(last.entry) } label: { row(file, last) }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(.row)
                                 } else {
                                     row(file, last)
                                 }
@@ -251,51 +242,47 @@ private struct EditsView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 280)
-                .fixedSize(horizontal: false, vertical: edits.files.count < 6)
+                .inkHugs(most: 280)
             }
         }
     }
 
     private func row(_ file: EditedFile, _ last: EditedFile.Edit) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text((file.path as NSString).lastPathComponent).font(.callout).lineLimit(1)
-                Text((file.path as NSString).deletingLastPathComponent)
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+        InkRow(label: {
+            InkStack(.gap(.xs)) {
+                Text((file.path as NSString).lastPathComponent).ink(.label).lineLimit(1)
+                Text((file.path as NSString).deletingLastPathComponent).ink(.caption)
+                    .lineLimit(1).truncationMode(.head)
             }
-            Spacer(minLength: 6)
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(file.edits.count == 1 ? "1 edit" : "\(file.edits.count) edits").font(.caption)
+        }, trailing: {
+            InkStack(.gap(.xs), align: .trailing) {
+                Text(file.edits.count == 1 ? "1 edit" : "\(file.edits.count) edits").ink(.detail)
                 if let at = last.at {
                     Text(Date(timeIntervalSince1970: at).formatted(date: .omitted, time: .shortened))
-                        .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                        .ink(.caption.face(.figures))
                 }
             }
-            if show != nil { Image(systemName: "text.bubble").font(.caption).foregroundStyle(.tint) }
-        }
-        .padding(.vertical, 6)
-        .contentShape(Rectangle())
+            if show != nil { Image(systemName: "text.bubble").ink(.size(.sm).ink(.muted)) }
+        })
     }
 
     var body: some View {
         if let unread = edits.unread {
-            GitStateView(.empty(title: "No edits read", message: unread, symbol: "doc.badge.ellipsis"))
+            InkEmpty("No edits read", detail: unread, symbol: "doc.badge.ellipsis")
         } else if edits.files.isEmpty {
-            GitStateView(.empty(title: "No edits yet", message: "The agent has edited no file in this conversation.",
-                                symbol: "doc.badge.ellipsis"))
+            InkEmpty("No edits yet", detail: "The agent has edited no file in this conversation.",
+                     symbol: "doc.badge.ellipsis")
         } else if let diff {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 6) {
+                InkStack(.pane) {
                     summary(diff)
                     files
                 }
-                .padding(.horizontal, 16).padding(.bottom, 6)
                 DiffPage(diff)
                     .diffCollapsed(edits.files.count > 8)
             }
         } else {
-            GitStateView(.loading("Reading the edits"))
+            InkEmpty("Reading the edits", busy: true)
                 .task { diff = Self.diff(edits) }
         }
     }
@@ -304,14 +291,12 @@ private struct EditsView: View {
         let apart = edits.files.filter { !$0.whole }
         var line = "\(edits.files.count + edits.more) files edited in this conversation · +\(diff.additions) −\(diff.deletions)"
         if edits.more > 0 { line += " · the latest \(edits.files.count) shown" }
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(line)
+        return InkStack(.gap(.sm)) {
+            Text(line).ink(.detail)
             if !apart.isEmpty {
-                Text("\(apart.count) shown as the agent's edits, not the whole change: \(Self.reasons(apart))")
+                Text("\(apart.count) shown as the agent's edits, not the whole change: \(Self.reasons(apart))").ink(.caption)
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
     }
 
     /// Each reason once, with how many files it applies to.
@@ -349,12 +334,11 @@ private struct FolderBrowser: View {
     var body: some View {
         List {
             Section {
-                TextField("A folder on the Mac, like ~/Developer", text: $typed)
+                InkField(text: $typed, prompt: "A folder on the Mac, like ~/Developer")
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
                     .autocorrectionDisabled()
-                    .font(.callout.monospaced())
                     .onSubmit {
                         let folder = typed.trimmingCharacters(in: .whitespaces)
                         if !folder.isEmpty { path = folder }
@@ -370,7 +354,7 @@ private struct FolderBrowser: View {
                 }
             }
             if let failure {
-                Section { Text(failure).foregroundStyle(.secondary) }
+                Section { InkNote(failure, .error) }
             }
             if let listing {
                 Section {
@@ -397,15 +381,16 @@ private struct FolderBrowser: View {
                         }
                     }
                     if listing.more > 0 {
-                        Text("\(listing.more) more not listed").foregroundStyle(.secondary)
+                        Text("\(listing.more) more not listed").ink(.detail)
                     }
                 } header: {
                     Text(shown(listing.path)).textCase(nil).lineLimit(1).truncationMode(.head)
                 }
             } else if failure == nil {
-                ProgressView().frame(maxWidth: .infinity)
+                InkSpinner().frame(maxWidth: .infinity)
             }
         }
+        .inkListed()
         .task(id: path) { await load() }
     }
 

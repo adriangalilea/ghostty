@@ -1,3 +1,4 @@
+import Ink
 import SwiftUI
 import VigilWire
 
@@ -46,31 +47,28 @@ struct VigilTranscriptCopyReport: View {
     let reload: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Transcript copies").font(.headline)
-                Spacer()
+        InkStack(.plain.wide()) {
+            InkRow("Transcript copies") {
                 if problem != nil {
-                    Button("Reconnect", action: reload).disabled(reading)
+                    Button("Reconnect", action: reload).buttonStyle(.ink).disabled(reading)
                 }
             }
-            if let problem {
-                Label("Updates from \(home) are unavailable. \(problem)", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary)
-            }
+            if let problem { InkNote("Updates from \(home) are unavailable. \(problem)", .warning) }
             if let observations {
                 if observations.isEmpty {
-                    Text("\(home) has no verified copy report for this conversation.").foregroundStyle(.secondary)
+                    Text("\(home) has no verified copy report for this conversation.").ink(.detail)
                 } else {
                     ForEach(observations, id: \.comparisonKey) { row in
                         VigilTranscriptCopyRow(row: row)
                     }
                 }
             } else if reading {
-                ProgressView("Reading reports from \(home)…")
+                InkInline {
+                    InkSpinner()
+                    Text("Reading reports from \(home)…").ink(.detail)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -79,8 +77,8 @@ struct VigilTranscriptCopyRow: View {
     let row: TranscriptProgress
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(row.copyMac).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+        InkStack(.detail.gap(.sm).wide()) {
+            Text(row.copyMac).ink(.label.weight(.semibold).ink(.strong))
             Text(row.summary).fixedSize(horizontal: false, vertical: true)
             if let tip = row.sourceTip, row.reporterRoot != row.sourceRoot || row.reportedTip != tip {
                 Text("Checkpoint from \(row.sourceMac) · \(bytes(tip.length))")
@@ -105,7 +103,7 @@ struct VigilTranscriptCopyRow: View {
             }
             if row.sourceTip != nil || row.native != nil || row.archive != nil || row.reportedTip != nil {
                 DisclosureGroup("Checkpoint details") {
-                    VStack(alignment: .leading, spacing: 6) {
+                    InkStack(.gap(.sm).wide()) {
                         if let tip = row.sourceTip {
                             checkpoint("Source checkpoint", tip.length, tip.digest)
                         }
@@ -119,22 +117,18 @@ struct VigilTranscriptCopyRow: View {
                             checkpoint("Archive", point.length, point.digest)
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .vigilFold()
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
 
     private func checkpoint(_ label: String, _ length: Int, _ digest: String?) -> some View {
-        VStack(alignment: .leading) {
+        InkStack(.gap(.xs)) {
             Text("\(label) · \(length.formatted()) bytes")
             if let digest {
-                Text("SHA-256 \(digest)")
-                    .font(.caption2.monospaced())
+                Text("SHA-256 \(digest)").ink(.caption.face(.code))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -149,7 +143,6 @@ struct VigilTranscriptCopyRow: View {
         let time = Date(timeIntervalSince1970: seconds)
         return Text("\(label) · \(time.formatted(date: .abbreviated, time: .shortened)) · \(time.formatted(.relative(presentation: .named)))")
             .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(.secondary)
     }
 }
 

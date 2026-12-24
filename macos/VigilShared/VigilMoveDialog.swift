@@ -1,4 +1,5 @@
 import Combine
+import Ink
 import Log
 import SwiftUI
 import VigilWire
@@ -676,38 +677,43 @@ struct MoveDialog: View {
     /// diff's lines in the browser's one column, no wider than a small
     /// window.
     static let changesSize = CGSize(width: 760, height: 620)
-    @State private var listHeight: CGFloat = 0
+    @InkMetrics private var metrics
 
     var body: some View {
-        if let id = model.moveID {
-            receipt(id)
-        } else if let group = model.showing {
-            changes(group)
-        } else {
-            sheet
+        Group {
+            if let id = model.moveID {
+                receipt(id)
+            } else if let group = model.showing {
+                changes(group)
+            } else {
+                sheet
+            }
         }
+        .buttonStyle(.ink)
+    }
+
+    private var title: String {
+        model.target.map { "Move \(model.what) from \(model.mac) to \($0)" } ?? "Move \(model.what) here from \(model.mac)"
     }
 
     private func receipt(_ id: UUID) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(model.target.map { "Move \(model.what) from \(model.mac) to \($0)" } ?? "Move \(model.what) here from \(model.mac)")
-                .font(.headline)
-            Text("Move " + id.uuidString).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+        InkStack(.page.gap(.md)) {
+            Text(title).ink(.title)
+            Text("Move " + id.uuidString).ink(.code.ink(.muted)).textSelection(.enabled)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                InkStack(.gap(.md).wide()) {
                     ForEach(model.receiptRows) { row in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(row.title).font(.subheadline.weight(.semibold))
+                        InkStack(.gap(.sm)) {
+                            Text(row.title).ink(.heading)
                             MoveProofs(answers: row.answers)
                         }
                     }
-                    if let notice = model.moveNotice { Text(notice).foregroundStyle(.secondary) }
+                    if let notice = model.moveNotice { Text(notice).ink(.detail) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack { Spacer(); Button("Close") { model.answer(.cancel) }.keyboardShortcut(.cancelAction) }
+            Button("Close") { model.answer(.cancel) }.inkCancel()
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(20)
         .dialogFrame(width: Self.width, height: min(Self.tallest, 178 + CGFloat(model.receiptRows.count) * 124))
     }
 
@@ -718,22 +724,20 @@ struct MoveDialog: View {
     /// on screen moves, and the way back keeps the sheet as it was.
     private func changes(_ group: Move.Group) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            InkInline(.pane) {
                 Button { model.showing = nil } label: { Label("Back", systemImage: "chevron.left") }
-                    .keyboardShortcut(.cancelAction)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(group.title(home: model.home)) on \(model.mac)").font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Text(group.needs.compactMap(\.brief).joined(separator: " · "))
-                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    .inkCancel()
+                InkStack(.gap(.sm)) {
+                    Text("\(group.title(home: model.home)) on \(model.mac)").ink(.heading).lineLimit(1)
+                    Text(group.needs.compactMap(\.brief).joined(separator: " · ")).ink(.detail).lineLimit(1)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 0)
                 if group.there, !away {
                     Button("Open on \(model.mac)") { model.openThere(group) }
                         .help("Open a pane of it on \(model.mac), to commit and push there")
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            Divider()
+            InkHairline()
             (model.changes?(group) ?? AnyView(EmptyView()))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -742,27 +746,21 @@ struct MoveDialog: View {
 
     private var sheet: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.target.map { "Move \(model.what) from \(model.mac) to \($0)" } ?? "Move \(model.what) here from \(model.mac)")
-                    .font(.system(size: 14, weight: .semibold))
+            InkStack(.page.gap(.sm)) {
+                Text(title).ink(.title)
                 Text("Nothing runs until you open a pane" + (model.target.map { " on \($0)." } ?? "."))
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .ink(.detail)
                     .fixedSize(horizontal: false, vertical: true)
                 if let said = model.currencySaid {
-                    Label(said, systemImage: currencySymbol).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Label(said, systemImage: currencySymbol).ink(.detail)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let gone = model.sourceGone {
-                        Label(gone, systemImage: "xmark.octagon.fill").font(.system(size: 11)).foregroundStyle(.red)
-                    }
-                    if let error = model.readError {
-                        Label(error, systemImage: "xmark.octagon.fill").font(.system(size: 11)).foregroundStyle(.red)
-                    }
+                InkStack(.page.pad(.top, .zero)) {
+                    if let gone = model.sourceGone { InkNote(gone, .error) }
+                    if let error = model.readError { InkNote(error, .error) }
                     let groups = model.groups
                     if !groups.isEmpty {
                         section("Before it moves", "What \(model.destination) lacks, or \(model.mac) alone has. Moving it anyway leaves these as they are.") {
@@ -773,10 +771,9 @@ struct MoveDialog: View {
                     if !quiet.isEmpty {
                         section("Changed there, not at risk", "Held by another repository, or holding nothing: nothing stands in the way.") {
                             ForEach(quiet) { repo in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(Move.Group.title(repo.root, home: model.home))
-                                        .font(.system(size: 12, weight: .medium))
-                                    ForEach(repo.said, id: \.self) { Text($0).font(.system(size: 11)).foregroundStyle(.secondary) }
+                                InkStack(.gap(.sm)) {
+                                    Text(Move.Group.title(repo.root, home: model.home)).ink(.label)
+                                    ForEach(repo.said, id: \.self) { Text($0).ink(.detail) }
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
                             }
@@ -786,21 +783,18 @@ struct MoveDialog: View {
                         ForEach(Array(model.lines.enumerated()), id: \.offset) { _, line in pane(line) }
                         if model.unknown {
                             Label(Move.Line.workNotKnown, systemImage: "questionmark.circle")
-                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                                .ink(.detail)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20).padding(.bottom, 14)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             }
             // A scroll view has no height of its own: it takes its list's,
             // up to what a sheet may stand tall.
-            .frame(height: min(max(listHeight, 1), Self.tallest))
+            .inkHugs(most: Self.tallest)
 
-            Divider()
-            HStack(spacing: 10) {
+            InkHairline()
+            InkInline(.page.pad(.vertical, .edge).gap(.sm)) {
                 // Asked again only after an ask that failed: otherwise the
                 // facts follow by themselves.
                 if case .failed = model.asked, model.source == .live {
@@ -818,14 +812,14 @@ struct MoveDialog: View {
                         .help("Clone and fetch everything listed that this Mac can get by itself")
                         .disabled(!model.working.isEmpty)
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 if model.makeFork != nil, model.forkable != nil, model.forkProgress == nil {
                     Button("Fork and Move Here") { model.startFork() }
                         .help("Keep the original running there. Review the new fork before moving it here.")
                 }
-                Button(model.forkProgress == nil ? "Cancel" : "Close") { model.answer(.cancel) }.keyboardShortcut(.cancelAction)
+                Button(model.forkProgress == nil ? "Cancel" : "Close") { model.answer(.cancel) }.inkCancel()
                 if let progress = model.forkProgress {
-                    Text(progress).font(.callout).textSelection(.enabled)
+                    Text(progress).ink(.detail).textSelection(.enabled)
                     if let pane = model.forkPane { Button("Open Fork") { model.answer(.open(pane: pane)) } }
                 } else if !model.canMove {
                     // No sheet of the question as it stands, a read still out,
@@ -833,7 +827,7 @@ struct MoveDialog: View {
                     // there is nothing to accept, so nothing to move.
                     Button(model.verb) {}.disabled(true).help(model.cannotMove)
                 } else if model.standing.isEmpty {
-                    Button(model.verb) { model.answer(.move(checkoutRevision: "")) }.keyboardShortcut(.defaultAction)
+                    Button(model.verb) { model.answer(.move(checkoutRevision: "")) }.buttonStyle(.prominent).inkAnswer()
                 } else {
                     // Never the default while something stands: Return must
                     // not leave work behind on the other Mac.
@@ -843,7 +837,6 @@ struct MoveDialog: View {
                         .help("Move it though \(model.destination) lacks what is listed")
                 }
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
         }
         .dialogFrame(width: Self.width)
     }
@@ -856,14 +849,10 @@ struct MoveDialog: View {
     }
 
     private func section<Rows: View>(_ title: String, _ about: String?, @ViewBuilder rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                if let about {
-                    Text(about).font(.system(size: 10)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            rows()
+        InkStack(.gap(.sm)) {
+            Text(title).ink(.heading)
+            if let about { Text(about).ink(.detail).fixedSize(horizontal: false, vertical: true) }
+            InkStack(.group) { rows() }
         }
     }
 
@@ -871,74 +860,69 @@ struct MoveDialog: View {
     /// line each, the panes it holds back, and beside it what settles it.
     private func row(_ group: Move.Group) -> some View {
         let kind = group.here.first?.kind ?? group.needs[0].kind
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: Self.symbol(kind)).font(.system(size: 11)).foregroundStyle(Self.tint(kind)).frame(width: 14)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(group.title(home: model.home)).font(.system(size: 12, weight: .medium))
+        return InkInline(align: .firstTextBaseline) {
+            Image(systemName: Self.symbol(kind)).ink(.size(.sm).ink(Self.pen(kind))).frame(width: metrics.font * 1.5)
+            InkStack(.gap(.sm)) {
+                Text(group.title(home: model.home)).ink(.label)
                     .fixedSize(horizontal: false, vertical: true)
                 if group.root != nil {
                     ForEach(group.needs, id: \.text) { need in
-                        Text(need.brief ?? need.text).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(need.brief ?? need.text).ink(.detail)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let problem = model.failed[need.text] {
-                            Text(problem).font(.system(size: 10)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
-                        }
+                        if let problem = model.failed[need.text] { InkNote(problem, .error) }
                     }
                 }
                 if group.there, case .away(let since) = model.source {
-                    Text("\(model.mac) is away since \(since): it is settled there when it is back.")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text("\(model.mac) is away since \(since): it is settled there when it is back.").ink(.detail)
                 }
-                Text("For \(group.held)").font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1)
+                Text("For \(group.held)").ink(.caption).lineLimit(1)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 0)
             if let working = model.working(on: group) {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text(working).font(.system(size: 11)).foregroundStyle(.secondary)
+                InkInline(.gap(.xs)) {
+                    InkSpinner()
+                    Text(working).ink(.detail)
                 }
             } else {
-                VStack(alignment: .trailing, spacing: 4) {
+                InkStack(.gap(.sm), align: .trailing) {
                     if let action = model.hereAction(for: group) {
-                        Button(action) { model.settleHere(group) }.controlSize(.small)
+                        Button(action) { model.settleHere(group) }
                     }
                     if group.there, !away {
-                        Button("Show Changes") { model.showChanges(group) }.controlSize(.small)
+                        Button("Show Changes") { model.showChanges(group) }
                             .help("What it holds on \(model.mac), here in the dialog")
-                        Button("Open on \(model.mac)") { model.openThere(group) }.controlSize(.small)
+                        Button("Open on \(model.mac)") { model.openThere(group) }
                             .help("Open a pane of it on \(model.mac), to commit and push there")
                     }
                 }
+                .controlSize(.small)
             }
         }
     }
 
     private func pane(_ line: Move.Line) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        InkInline(align: .firstTextBaseline) {
             Group {
                 if let agent = line.agent, PaneAgentMark.knows(agent) {
-                    PaneAgentMark(agent: agent, size: 12)
+                    PaneAgentMark(agent: agent, size: metrics.text(.sm))
                 } else {
-                    Image(systemName: "terminal").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Image(systemName: "terminal").ink(.size(.sm).ink(.muted))
                 }
             }
-            .frame(width: 14)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(line.name ?? Directory.folder(line.folder, home: model.home))
-                    .font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Text(line.opens).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .frame(width: metrics.font * 1.5)
+            InkStack(.gap(.sm)) {
+                Text(line.name ?? Directory.folder(line.folder, home: model.home)).ink(.label).lineLimit(1)
+                Text(line.opens).ink(.detail).fixedSize(horizontal: false, vertical: true)
                 if let progress = line.progress {
-                    VigilTranscriptCopyRow(row: progress).padding(.top, 4)
+                    VigilTranscriptCopyRow(row: progress)
                 } else if line.conversation != nil {
-                    Text("No verified copy reported.").font(.caption).foregroundStyle(.secondary)
+                    Text("No verified copy reported.").ink(.detail)
                 }
             }
-            Spacer(minLength: 8)
-            if let idle = line.idle() {
-                Text(idle).font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1)
-            }
+            Spacer(minLength: 0)
+            if let idle = line.idle() { Text(idle).ink(.caption).lineLimit(1) }
             if !line.needs.isEmpty {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10)).foregroundStyle(.orange)
+                Image(systemName: InkSeverity.warning.symbol).ink(.size(.sm).ink(.tone(.warn)))
                     .help(line.lacks.joined(separator: "\n"))
             }
         }
@@ -958,10 +942,10 @@ struct MoveDialog: View {
         }
     }
 
-    private static func tint(_ kind: Move.Need.Kind) -> Color {
+    private static func pen(_ kind: Move.Need.Kind) -> InkPen {
         switch kind {
-        case .clone, .fetch, .fastForward, .submodule, .position, .thereOnly, .folder: .orange
-        case .transcript, .running: .secondary
+        case .clone, .fetch, .fastForward, .submodule, .position, .thereOnly, .folder: .tone(.warn)
+        case .transcript, .running: .muted
         }
     }
 }

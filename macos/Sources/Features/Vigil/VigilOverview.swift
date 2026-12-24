@@ -1,4 +1,5 @@
 import AppKit
+import Ink
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -165,7 +166,7 @@ class VigilOverview: NSObject {
                 VigilWorkspaces.shared.dismissDied(name: entry.name)
                 self.model.entries = self.buildEntries()
             })
-        let hosting = NSHostingView(rootView: view)
+        let hosting = NSHostingView(rootView: view.vigilLook(.regular))
         hosting.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
 
         let panel = VigilOverviewPanel(
@@ -630,7 +631,7 @@ struct OverviewView: View {
     let onDismissDied: (OverviewEntry) -> Void
 
     var body: some View {
-        VStack(spacing: 14) {
+        InkStack(.gap(.lg), align: .center) {
             if model.zoomed, let selected = model.selected {
                 peek(selected)
             } else {
@@ -640,92 +641,44 @@ struct OverviewView: View {
             // Killed sessions live in a compact tray, NOT the grid: a kill
             // never reflows the live cards, and each has its own recover
             // and a dismiss-now so it need not linger the full grace.
-            if !model.burials.isEmpty {
-                Divider().padding(.horizontal, 40)
-                burialTray
-            }
+            if !model.burials.isEmpty { burialTray }
         }
-        // Vertical rhythm: the top band (6 + 24 name lane + 3.5 ring inset
-        // = 33.5) and the bottom band (6 gap + 16 footer + 12 = 34) hold
-        // the same air around the thumbnails; the name/esc line sits
-        // centered in its band.
-        .padding([.leading, .trailing], 20)
-        .padding(.top, 6)
-        .padding(.bottom, 9)
-        // Close controls top-LEFT, macOS convention — OVERLAID on the same
-        // line as the cards' name lane (a stacked header row was a band of
-        // dead space above the grid).
-        .overlay(alignment: .topLeading) {
-            HStack(spacing: 8) {
-                Button(action: onClose) {
-                    ZStack {
-                        Circle()
-                            .fill(Color(red: 1.0, green: 0.373, blue: 0.341))
-                            .frame(width: 15, height: 15)
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundColor(.black.opacity(0.5))
-                    }
-                }
-                .buttonStyle(.plain)
-                keycap("esc")
-            }
-            .frame(height: 24)
-            .padding(.top, 6)
-            .padding(.leading, 20)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(.ultraThinMaterial))
         .fixedSize()
+        // Close top-LEFT, macOS convention, OVERLAID on the same line as the
+        // cards' name lane (a stacked header row was a band of dead space
+        // above the grid).
+        .overlay(alignment: .topLeading) {
+            InkKeyedTool("Close", symbol: "xmark", key: "esc", action: onClose).frame(height: Self.lane)
+        }
+        .inkFloating(.dialog.pad(.sm).pad(.horizontal, .lg))
     }
 
+    /// The line over a card that holds its name, and between two cards.
+    private static let lane: CGFloat = 24
+    private static let gap: CGFloat = 18
+
     private var burialTray: some View {
-        VStack(spacing: 6) {
-            Text("recently killed")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundColor(.secondary)
-                .textCase(.uppercase)
-            HStack(spacing: 10) {
+        InkStack(.gap(.sm), align: .center) {
+            Text("Recently killed").ink(.label)
+            InkInline(.gap(.sm)) {
                 ForEach(model.burials, id: \.name) { burial in
-                    HStack(spacing: 10) {
+                    InkInline(.group.gap(.edge)) {
                         Text([burial.emoji, burial.label].compactMap { $0 }.joined(separator: " "))
-                            .font(.system(size: 12, weight: .semibold))
+                            .ink(.body.weight(.semibold))
                             .lineLimit(1)
                             .frame(maxWidth: 130, alignment: .leading)
                         TimelineView(.periodic(from: .now, by: 1)) { context in
                             let left = max(0, Int(burial.deadline.timeIntervalSince(context.date).rounded()))
                             Text(burial.deadline == .distantFuture ? "recovered" : "\(left)s")
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
-                                .foregroundColor(.orange)
-                                .monospacedDigit()
+                                .ink(.body.face(.figures).ink(.tone(.warn)))
                         }
-                        Button {
-                            onRecoverBurial(burial)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "arrow.uturn.backward")
-                                Text("recover").font(.system(size: 12, weight: .semibold))
-                            }
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Capsule().fill(Color.orange.opacity(0.9)))
-                            .foregroundColor(.black)
-                        }
-                        .buttonStyle(.plain)
-                        Button {
-                            onDismissBurial(burial)
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundColor(.secondary)
-                                .frame(width: 18, height: 18)
-                                .background(Circle().fill(Color.primary.opacity(0.1)))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Dismiss now: kill immediately instead of waiting out the grace.")
+                        Button("Recover", systemImage: "arrow.uturn.backward") { onRecoverBurial(burial) }
+                            .labelStyle(.titleAndIcon)
+                            .buttonStyle(.ink(.prominent.tone(.warn)))
+                        Button("Dismiss", systemImage: "xmark") { onDismissBurial(burial) }
+                            .buttonStyle(.tool)
+                            .inkTip("Dismiss now: kill immediately instead of waiting out the grace.")
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.25)))
                 }
             }
         }
@@ -737,41 +690,36 @@ struct OverviewView: View {
     /// no live window, so it stays its frozen snapshot). Arrows still move
     /// the selection, so triage happens without leaving the peek.
     private func peek(_ entry: OverviewEntry) -> some View {
-        VStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.black.opacity(0.6))
-                TimelineView(.periodic(from: .now, by: 0.3)) { _ in
-                    let live = entry.controller.flatMap(VigilWorkspaces.windowSnapshot)
-                    if let image = live ?? entry.thumbnail {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: peekSize.width - 12, maxHeight: peekSize.height - 90)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    } else {
-                        Text("no preview")
-                            .font(.system(size: 18))
-                            .foregroundColor(.secondary)
-                    }
-                }
+        InkStack(.gap(.edge), align: .center) {
+            TimelineView(.periodic(from: .now, by: 0.3)) { _ in
+                let live = entry.controller.flatMap(VigilWorkspaces.windowSnapshot)
+                picture(live ?? entry.thumbnail)
             }
             .frame(width: peekSize.width, height: peekSize.height - 80)
+            .ink(.workspacePicture)
 
-            HStack(spacing: 10) {
-                Text(entry.title)
-                    .font(.system(size: 18, weight: .bold))
-                    .lineLimit(1)
+            Text(entry.title).ink(.title).lineLimit(1)
+        }
+    }
+
+    /// A workspace as it looks, whole, on the dark it is letterboxed by.
+    private func picture(_ image: NSImage?) -> some View {
+        Color.clear.overlay {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Text("no preview").ink(.body.ink(.white))
             }
         }
+        .clipShape(ContainerRelativeShape())
     }
 
     private var grid: some View {
         LazyVGrid(
             columns: Array(
-                repeating: GridItem(.fixed(cardSize.width), spacing: 18),
+                repeating: GridItem(.fixed(cardSize.width), spacing: Self.gap),
                 count: model.columns),
-            spacing: 18
+            spacing: Self.gap
         ) {
             ForEach(Array(model.entries.enumerated()), id: \.element.id) { index, entry in
                 card(index: index, entry: entry)
@@ -788,41 +736,31 @@ struct OverviewView: View {
         // corner controls vanish for its duration (they collide otherwise,
         // and none of them belongs in the middle of a rename).
         let editingThis = focused && model.editing
-        VStack(spacing: 6) {
+        InkStack(.gap(.sm), align: .center) {
             // The lane ABOVE the thumbnail holds ONLY the name (+ rename).
-            if entry.isWindow {
-                HStack(spacing: 6) {
-                    Spacer(minLength: 0)
-                    Text(entry.title)
-                        .font(.system(size: 14, weight: focused ? .bold : .medium))
-                        .lineLimit(1)
-                    barButton("r", "pencil", tint: .secondary, focused: focused,
-                              help: "Edit emoji + name") { onRename(entry) }
-                    Spacer(minLength: 0)
+            InkInline(.gap(.sm)) {
+                if entry.isWindow {
+                    Text(entry.title).ink(.body.weight(focused ? .semibold : .medium)).lineLimit(1)
+                    InkKeyedTool("Edit emoji + name", symbol: "pencil", key: "r", fires: focused) { onRename(entry) }
+                        .opacity(focused ? 1 : Self.elsewhere)
                 }
-                .frame(width: cardSize.width, height: 24)
-            } else {
-                Color.clear.frame(height: 24)
             }
+            .frame(width: cardSize.width, height: Self.lane)
 
             thumbnail(entry, focused: focused)
                 .frame(width: cardSize.width, height: cardSize.height)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(
-                            focused ? Color.accentColor : Color.white.opacity(0.15),
-                            lineWidth: focused ? 3 : 1))
+                .ink(.workspacePicture, on: focused)
                 // Floating + kill top-RIGHT, on the picture.
                 .overlay(alignment: .topTrailing) {
                     if entry.isWindow && !editingThis {
-                        HStack(spacing: 6) {
-                            cornerButton("f", entry.keptOnTop ? "macwindow.on.rectangle" : "macwindow",
-                                         tint: .white, focused: focused,
-                                         help: entry.keptOnTop ? "Kept on top. Click to stop." : "Keep on top") { onKeepOnTop(entry) }
-                            cornerButton("⌫", "trash", tint: .red, focused: focused,
-                                         help: "Kill") { onKill(entry) }
+                        InkInline(.pad(.sm).gap(.xs)) {
+                            InkKeyedTool(entry.keptOnTop ? "Kept on top. Click to stop." : "Keep on top",
+                                         symbol: entry.keptOnTop ? "macwindow.on.rectangle" : "macwindow",
+                                         key: "f", fires: focused) { onKeepOnTop(entry) }
+                            InkKeyedTool("Kill", symbol: "trash", key: "⌫", fires: focused) { onKill(entry) }
                         }
-                        .padding(8)
+                        .inkOnPicture()
+                        .opacity(focused ? 1 : Self.elsewhere)
                     }
                 }
                 // The identity editor floats over the card being edited
@@ -844,60 +782,41 @@ struct OverviewView: View {
             // pane it died in (only when its shell is idle); the explicit
             // click is the consent that makes replay acceptable.
             if !entry.died.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "bolt.slash")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.orange)
-                    Text("died: " + entry.died.prefix(3).joined(separator: " · ")
-                         + (entry.died.count > 3 ? " +\(entry.died.count - 3)" : ""))
-                        .font(.system(size: 11))
-                        .foregroundColor(.orange)
-                        .lineLimit(1)
-                    Button {
-                        onRelaunchDied(entry)
-                    } label: {
-                        Text("relaunch")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.orange)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(Capsule().stroke(Color.orange.opacity(0.7)))
+                InkInline(.gap(.sm)) {
+                    InkInline(.detail.ink(.tone(.warn)).gap(.xs)) {
+                        Image(systemName: "bolt.slash")
+                        Text("died: " + entry.died.prefix(3).joined(separator: " · ")
+                             + (entry.died.count > 3 ? " +\(entry.died.count - 3)" : ""))
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                    .help("Type each command back into the pane it died in (panes with an idle shell only).")
-                    Button {
-                        onDismissDied(entry)
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Dismiss without relaunching.")
+                    Button("Relaunch") { onRelaunchDied(entry) }
+                        .buttonStyle(.ink(.button.tone(.warn)))
+                        .inkTip("Type each command back into the pane it died in (panes with an idle shell only).")
+                    Button("Dismiss", systemImage: "xmark") { onDismissDied(entry) }
+                        .buttonStyle(.tool)
+                        .inkTip("Dismiss without relaunching.")
                 }
-                .frame(height: 18)
+                .controlSize(.small)
             }
 
             // One footer row, no dead space: LEFT is the truth lane (what
             // the session actually runs, from the daemons' live tree
             // files), RIGHT the peek hint (shown on focus). Height
             // reserved so focus never shifts.
-            HStack(spacing: 8) {
+            InkInline(.pad(.horizontal, .xs)) {
                 Text(entry.running.prefix(4).joined(separator: " · ")
                      + (entry.running.count > 4 ? " +\(entry.running.count - 4)" : ""))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .ink(.code.ink(.muted))
                     .lineLimit(1)
-                Spacer(minLength: 8)
-                HStack(spacing: 5) {
+                Spacer(minLength: 0)
+                InkInline(.detail.gap(.xs)) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9, weight: .bold))
-                    keycap("space")
-                    Text("peek").font(.system(size: 11))
+                    InkKey("space")
+                    Text("peek")
                 }
-                .foregroundColor(.secondary)
                 .opacity(focused && entry.isWindow ? 1 : 0)
             }
-            .frame(width: cardSize.width - 8, height: 16)
+            .frame(width: cardSize.width)
         }
         .onTapGesture { onActivate(entry) }
         .onHover { hovering in
@@ -907,116 +826,37 @@ struct OverviewView: View {
         .modifier(DragReorder(entry: entry, model: model, onReorder: onReorder))
     }
 
-    /// A small text button (rename): icon then its keycap (space reserved,
-    /// shown on focus), no background, dim when the card is not focused.
-    private func barButton(
-        _ key: String, _ icon: String, tint: Color, focused: Bool,
-        help: String, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 11, weight: .bold)).foregroundColor(tint)
-                keycap(key).opacity(focused ? 1 : 0)
-            }
-            .opacity(focused ? 1 : 0.5)
-        }
-        .buttonStyle(.plain)
-        .help(help)
-    }
+    /// What the controls of a card nobody is on step back to.
+    private static let elsewhere = 0.6
 
-    /// A control ON the thumbnail corner (persist, floating, kill): icon
-    /// then keycap on a dark chip so it reads over the preview; dim when the
-    /// card is not focused.
-    private func cornerButton(
-        _ key: String, _ icon: String, tint: Color, focused: Bool,
-        help: String, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 11, weight: .bold)).foregroundColor(tint)
-                keycap(key).opacity(focused ? 1 : 0)
-            }
-            .padding(.horizontal, 6).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.55)))
-            .opacity(focused ? 1 : 0.65)
-        }
-        .buttonStyle(.plain)
-        .help(help)
-    }
-
-    /// The card's picture: a live thumbnail, the countdown over a dimmed
-    /// snapshot for a buried session, or the new-session tile.
+    /// The card's picture: its workspace as it looks, or the new-session tile.
     @ViewBuilder
     private func thumbnail(_ entry: OverviewEntry, focused: Bool) -> some View {
         switch entry.kind {
         case .create:
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.accentColor.opacity(focused ? 0.14 : 0.07))
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
-                    .foregroundColor(.accentColor.opacity(0.6))
-                VStack(spacing: 8) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 34, weight: .medium))
-                        .foregroundColor(.accentColor)
-                    HStack(spacing: 5) {
-                        keycap("n"); Text("new workspace").font(.system(size: 12))
+            Color.clear.overlay {
+                InkStack(.gap(.edge), align: .center) {
+                    Image(systemName: "plus").ink(.display.ink(.white))
+                    InkInline(.gap(.xs)) {
+                        InkKey("n")
+                        Text("new workspace").ink(.body.ink(.white))
                     }
-                    .foregroundColor(.secondary)
                 }
             }
 
         case .window:
-            ZStack {
-                RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.6))
-                if let thumb = entry.thumbnail {
-                    Image(nsImage: thumb)
-                        .resizable().scaledToFit()
-                        .frame(maxWidth: cardSize.width - 8, maxHeight: cardSize.height - 8)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                } else {
-                    Text("no preview").font(.system(size: 14)).foregroundColor(.secondary)
-                }
+            picture(entry.thumbnail)
                 // Attention lives BOTTOM-left; the titlebar strip owns the
                 // top; the running readout (what the daemons actually host)
-                // BOTTOM-right.
-                if entry.attention != .none {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            chip(entry.attention.rawValue >= VigilWorkspaces.Attention.input.rawValue ? "needs you" : "done",
-                                 entry.attention.rawValue >= VigilWorkspaces.Attention.input.rawValue ? .red : .green, filled: true)
-                                .padding(6)
-                            Spacer()
-                        }
+                // BOTTOM-right. State is words anyone can read, colour is
+                // reinforcement, never the only carrier.
+                .overlay(alignment: .bottomLeading) {
+                    if entry.attention != .none {
+                        let waits = entry.attention.rawValue >= VigilWorkspaces.Attention.input.rawValue
+                        Text(waits ? "needs you" : "done").ink(.onPicture(waits ? .bad : .ok)).ink(.pad(.sm))
                     }
                 }
-            }
         }
-    }
-
-    private func keycap(_ s: String) -> some View {
-        Text(s)
-            .font(.system(size: 11, weight: .bold, design: .monospaced))
-            .foregroundColor(.secondary)
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.12)))
-    }
-
-    /// Small labeled capsule: state and kind are words anyone can read, color
-    /// is reinforcement, never the only carrier.
-    private func chip(_ text: String, _ color: Color, icon: String? = nil, filled: Bool = false) -> some View {
-        HStack(spacing: 3) {
-            if let icon {
-                Image(systemName: icon).font(.system(size: 9, weight: .bold))
-            }
-            Text(text).font(.system(size: 11, weight: .semibold))
-        }
-        .foregroundColor(filled ? .white : color)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2)
-        .background(Capsule().fill(filled ? color : color.opacity(0.18)))
     }
 }
 

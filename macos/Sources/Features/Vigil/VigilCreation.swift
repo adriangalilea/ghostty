@@ -118,7 +118,8 @@ final class VigilCreation: ObservableObject, CreationModel {
         panel.titlebarAppearsTransparent = true
         panel.contentViewController = NSHostingController(rootView:
             NewWorkspaceSheet(model: self, startMac: mac ?? Self.here, startFolder: folder) { [weak self] in self?.dismiss() }
-                .frame(width: 520, height: 620))
+                .frame(width: 520, height: 620)
+                .vigilLook(.regular))
         self.panel = panel
         if let parent = NSApp.keyWindow ?? NSApp.mainWindow { parent.beginSheet(panel) } else {
             panel.center()

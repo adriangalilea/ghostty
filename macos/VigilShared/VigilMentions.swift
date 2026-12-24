@@ -228,33 +228,23 @@ struct VigilFilePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(file.shown + (file.line.map { ":\($0)" } ?? ""))
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(.secondary)
+            Text(file.shown + (file.line.map { ":\($0)" } ?? "")).ink(.code.ink(.muted))
                 .lineLimit(1).truncationMode(.middle)
                 .textSelection(.enabled)
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Divider()
+                .ink(.pane)
+            InkHairline()
             if let text {
                 if markdown {
-                    ScrollView {
-                        MarkdownView(text.text).padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    ScrollView { MarkdownView(text.text).ink(.pane) }
                 } else {
                     VigilCodePage(text: text.text, language: ext, line: file.line, scheme: scheme)
                 }
             } else if let failure {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(failure).inkText(.detail)
-                    if let reveal {
-                        Button("Show in Finder", systemImage: "folder", action: reveal)
-                    }
-                }
-                .padding(16)
-                Spacer()
+                InkEmpty("Not read", detail: failure, tone: .bad,
+                         action: reveal.map { InkAction("Show in Finder", symbol: "folder", run: $0) })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                InkEmpty("Reading", busy: true).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: file.id) {
@@ -262,7 +252,7 @@ struct VigilFilePage: View {
                 text = try await read()
                 failure = nil
             } catch {
-                failure = "Not read: \(error)"
+                failure = "\(error)"
             }
         }
     }
@@ -274,6 +264,8 @@ struct VigilFilePage: View {
 private struct VigilCodePage: View {
     let lines: [AttributedString]
     let line: Int?
+    @InkMetrics private var metrics
+    @Environment(\.inkLook) private var look
 
     init(text: String, language: String, line: Int?, scheme: ColorScheme) {
         let ground = Syntax.Appearance(scheme)
@@ -305,22 +297,21 @@ private struct VigilCodePage: View {
             ScrollView([.vertical, .horizontal]) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines.indices, id: \.self) { index in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        HStack(alignment: .firstTextBaseline, spacing: look.theme.points(.md)) {
                             Text(String(index + 1))
-                                .foregroundStyle(.tertiary)
-                                .frame(width: CGFloat(digits) * 8 + 4, alignment: .trailing)
+                                .inkForeground(.faint)
+                                // A monospaced digit is 0.6 of its size wide, and one more for air.
+                                .frame(width: CGFloat(digits + 1) * metrics.text(.sm) * 0.6, alignment: .trailing)
                             Text(lines[index]).fixedSize(horizontal: true, vertical: false)
                         }
-                        .padding(.horizontal, 12)
                         .padding(.vertical, 1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(index + 1 == line ? Color.accentColor.opacity(0.14) : .clear)
+                        .ink(index + 1 == line ? .namedLine : .codeLine)
                         .id(index + 1)
                     }
                 }
-                .font(.system(.callout, design: .monospaced))
+                .ink(.code.untrimmed())
                 .textSelection(.enabled)
-                .padding(.vertical, 8)
+                .ink(.pad(.vertical, .sm))
             }
             .onAppear {
                 guard let line, line >= 1, line <= lines.count else { return }

@@ -1,5 +1,6 @@
 import AppKit
 import FoundationModels
+import Ink
 import SwiftUI
 
 /// A session's face: its emoji and its label, one identity edited together.
@@ -151,7 +152,7 @@ enum VigilIdentity {
             context: context,
             recents: manager.recentEmoji(),
             onSubmit: { NSApp.stopModal(withCode: .alertFirstButtonReturn) })
-        let hosting = NSHostingView(rootView: view)
+        let hosting = NSHostingView(rootView: view.vigilLook(.regular))
         // Size in TWO passes: fittingSize is measured against the current
         // frame, so asking before the width is applied returns a height for
         // some other layout and the bottom row (the emoji strip and its
@@ -190,116 +191,63 @@ struct VigilIdentityEditor: View {
     private enum Field { case emoji, name }
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                TextField("", text: $draft.emoji)
-                    .textFieldStyle(.plain)
+        InkStack(.float.gap(.sm)) {
+            InkInline(.gap(.sm)) {
+                InkField(text: $draft.emoji)
                     .multilineTextAlignment(.center)
                     .focused($focus, equals: .emoji)
-                    .frame(width: 52, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
+                    .frame(width: 52)
                     .overlay {
                         if draft.emoji.isEmpty {
-                            Image(systemName: "face.smiling")
-                                .font(.system(size: 12))
-                                .foregroundColor(.secondary)
-                                .allowsHitTesting(false)
+                            Image(systemName: "face.smiling").ink(.body.ink(.muted)).allowsHitTesting(false)
                         }
                     }
-                    .help("Emoji for this workspace. Click, then pick from the palette or type.")
+                    .accessibilityLabel("Emoji")
+                    .inkTip("Emoji for this workspace. Click, then pick from the palette or type.")
 
-                TextField("name", text: $draft.label)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13, weight: .medium))
+                InkField(text: $draft.label, prompt: "name")
                     .focused($focus, equals: .name)
                     .onSubmit(onSubmit)
-                    .frame(height: 24)
-                    .padding(.horizontal, 8)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
 
                 if VigilIdentity.modelAvailable {
                     Button(action: suggest) {
-                        if thinking {
-                            ProgressView().controlSize(.small).frame(width: 18, height: 18)
-                        } else {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.yellow)
-                                .frame(width: 18, height: 18)
-                        }
+                        if thinking { InkSpinner() } else { Image(systemName: "sparkles") }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.ink(.tool.tint(.yellow)))
                     .disabled(thinking)
-                    .help("Let the on-device model propose an emoji + name from what this workspace is doing. Click again for a different one.")
+                    .accessibilityLabel("Suggest")
+                    .inkTip("Let the on-device model propose an emoji + name from what this workspace is doing. Click again for a different one.")
                 }
             }
 
-            HStack(spacing: 6) {
+            InkInline(.gap(.xs)) {
                 ForEach(recents.prefix(8), id: \.self) { emoji in
-                    Button {
-                        draft.emoji = emoji
-                    } label: {
-                        Text(emoji).font(.system(size: 13))
-                    }
-                    .buttonStyle(.plain)
+                    Button { draft.emoji = emoji } label: { Text(emoji) }
                 }
                 Spacer(minLength: 0)
-                Button {
-                    picking.toggle()
-                } label: {
-                    Image(systemName: "face.smiling")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Pick an emoji.")
-                .popover(isPresented: $picking, arrowEdge: .bottom) {
-                    emojiPicker
-                }
-                Button {
+                Button("Pick an emoji", systemImage: "face.smiling") { picking.toggle() }
+                    .inkTip("Pick an emoji.")
+                    .popover(isPresented: $picking, arrowEdge: .bottom) { emojiPicker }
+                Button("System palette", systemImage: "keyboard") {
                     focus = .emoji
                     NSApp.orderFrontCharacterPalette(nil)
-                } label: {
-                    Image(systemName: "keyboard")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.secondary)
                 }
-                .buttonStyle(.plain)
-                .help("Open the system emoji palette, for anything outside the picker.")
+                .inkTip("Open the system emoji palette, for anything outside the picker.")
             }
+            .buttonStyle(.tool)
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(.regularMaterial))
         .onAppear {
             DispatchQueue.main.async { focus = .name }
         }
     }
 
-    /// The curated palette as a grid: one click IS the choice (a face is a
-    /// single character, so there is nothing to confirm). Same list the
-    /// on-device model draws from, so picked and suggested faces look like
-    /// one family.
+    /// The curated palette: one click IS the choice (a face is a single
+    /// character, so there is nothing to confirm). Same list the on-device
+    /// model draws from, so picked and suggested faces look like one family.
     private var emojiPicker: some View {
-        ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(26), spacing: 2), count: 10),
-                      spacing: 2) {
-                ForEach(VigilIdentity.palette, id: \.self) { emoji in
-                    Button {
-                        draft.emoji = emoji
-                        picking = false
-                    } label: {
-                        Text(emoji)
-                            .font(.system(size: 16))
-                            .frame(width: 26, height: 26)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .fill(draft.emoji == emoji
-                                          ? Color.accentColor.opacity(0.35) : .clear))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(8)
+        VigilFaceGrid(faces: VigilIdentity.palette, selected: draft.emoji) { emoji in
+            draft.emoji = emoji
+            picking = false
         }
         .frame(width: 300, height: 240)
     }
@@ -309,12 +257,34 @@ struct VigilIdentityEditor: View {
         Task { @MainActor in
             if let got = await VigilIdentity.suggest(context: context, avoiding: rejected) {
                 rejected.append(got.label)
-                withAnimation(.easeOut(duration: 0.15)) {
+                withAnimation(.inkFlick) {
                     draft.emoji = got.emoji
                     draft.label = got.label
                 }
             }
             thinking = false
+        }
+    }
+}
+
+/// Faces to pick from, ten to a line.
+private struct VigilFaceGrid: View {
+    let faces: [String]
+    let selected: String?
+    let pick: (String) -> Void
+
+    private static let cell: CGFloat = 26
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.cell), spacing: 2), count: 10), spacing: 2) {
+                ForEach(faces, id: \.self) { emoji in
+                    Button { pick(emoji) } label: { Text(emoji).frame(width: Self.cell, height: Self.cell) }
+                        .buttonStyle(.ink(.pickedFace, on: selected == emoji))
+                        .inkTip(VigilIdentity.name(for: emoji))
+                }
+            }
+            .ink(.pad(.sm))
         }
     }
 }
@@ -344,90 +314,38 @@ struct VigilEmojiPickerView: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 5) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10))
-                    .foregroundColor(.secondary)
-                TextField("search, or paste any emoji", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                    .focused($searching)
-                    .onSubmit {
-                        if let typed {
-                            onPick(typed)
-                        } else if let first = matches.first {
-                            onPick(first)
-                        }
-                    }
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
+        InkStack(.gap(.zero)) {
+            InkStack(.pad(.sm).gap(.sm)) {
+                InkField(text: $query, prompt: "search, or paste any emoji", symbol: "magnifyingglass") {
+                    if !query.isEmpty { InkFieldAction("xmark.circle.fill", tip: "Clear") { query = "" } }
                 }
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
+                .focused($searching)
+                .onSubmit {
+                    if let typed {
+                        onPick(typed)
+                    } else if let first = matches.first {
+                        onPick(first)
+                    }
+                }
 
-            // A pasted or typed face is offered as itself, first.
-            if let typed {
-                Button {
-                    onPick(typed)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(typed).font(.system(size: 18))
-                        Text("use this one").font(.system(size: 11)).foregroundColor(.secondary)
-                        Spacer()
+                // A pasted or typed face is offered as itself, first.
+                if let typed {
+                    Button { onPick(typed) } label: {
+                        Text(typed)
+                        Text("use this one")
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.accentColor.opacity(0.18)))
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 8)
-            }
-
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(26), spacing: 2), count: 10),
-                          spacing: 2) {
-                    ForEach(matches, id: \.self) { emoji in
-                        Button {
-                            onPick(emoji)
-                        } label: {
-                            Text(emoji)
-                                .font(.system(size: 16))
-                                .frame(width: 26, height: 26)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 5)
-                                        .fill(selected == emoji
-                                              ? Color.accentColor.opacity(0.35) : .clear))
-                        }
-                        .buttonStyle(.plain)
-                        .help(VigilIdentity.name(for: emoji))
-                    }
-                }
-                .padding(8)
-            }
-            HStack {
-                Button("No face") { onPick(nil) }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
-                Spacer()
-                if matches.isEmpty, typed == nil {
-                    Text("no match").font(.system(size: 11)).foregroundColor(.secondary)
+                    .buttonStyle(.ink(.button.tint(.accentColor)))
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 8)
+            VigilFaceGrid(faces: matches, selected: selected) { onPick($0) }
+            InkInline(.pad(.sm)) {
+                Button("No face") { onPick(nil) }.buttonStyle(.ink)
+                Spacer(minLength: 0)
+                if matches.isEmpty, typed == nil { Text("no match").ink(.detail) }
+            }
         }
         .frame(width: 300, height: 300)
+        .vigilLook()
         .onAppear { DispatchQueue.main.async { searching = true } }
     }
 }

@@ -73,7 +73,7 @@ enum VigilDocumentsPanel {
             return
         }
         let window = NSWindow(contentViewController: NSHostingController(
-            rootView: view(pane: pane).frame(minWidth: 420, minHeight: 360)))
+            rootView: view(pane: pane).frame(minWidth: 420, minHeight: 360).vigilLook()))
         window.title = "Documents · \(title)"
         window.setContentSize(NSSize(width: 1100, height: 780))
         window.isReleasedWhenClosed = false

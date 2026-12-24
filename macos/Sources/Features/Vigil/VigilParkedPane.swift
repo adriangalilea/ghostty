@@ -1,4 +1,5 @@
 import AppKit
+import Ink
 import SwiftUI
 import VigilWire
 
@@ -82,8 +83,8 @@ struct VigilParkedPane: View {
         }) {
             VigilParkField(draft: draft, surface: surface).frame(height: 52)
         }
-        .padding(9)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .inkFloating()
+        .vigilLook()
     }
 }
 

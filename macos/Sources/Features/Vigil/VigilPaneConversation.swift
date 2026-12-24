@@ -1,4 +1,5 @@
 import AppKit
+import Ink
 import Log
 import SwiftUI
 import VigilHarness
@@ -308,7 +309,7 @@ struct VigilPaneFace: View {
         // The viewport proposes its size to either face. A conversation's
         // content must never enlarge the terminal underneath it.
         Color.clear.allowsHitTesting(false)
-            .overlay { drawn }
+            .overlay { drawn.vigilLook() }
             .clipped()
             .onAppear { VigilPaneFaces.shared.refreshSoon() }
     }
@@ -323,17 +324,17 @@ struct VigilPaneFace: View {
                 VStack {
                     HStack {
                         Spacer()
-                        Button { VigilPaneFaces.shared.show(.conversation, in: surfaceView) } label: {
-                            Label("Conversation", systemImage: "text.bubble")
+                        Button("Conversation", systemImage: "text.bubble") {
+                            VigilPaneFaces.shared.show(.conversation, in: surfaceView)
                         }
-                        .font(.caption)
-                        .padding(.horizontal, 9).padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .help("Show this pane's conversation instead of its terminal")
+                        .labelStyle(.titleAndIcon)
+                        .buttonStyle(.ink(.overTerminal))
+                        .inkTip("Show this pane's conversation instead of its terminal")
                     }
                     Spacer()
                 }
-                .buttonStyle(.borderless)
+                // The terminal keeps the keyboard: neither Tab nor a click stops here.
+                .inkTabStops(false)
                 .focusable(false)
                 // Below the size button when it shows.
                 .padding(.top, surfaceView.vigilSizeLost ? 40 : 6)
@@ -399,16 +400,13 @@ private struct VigilPaneConversationView: View {
     }
 
     private var terminalButton: some View {
-        Button { VigilPaneFaces.shared.show(.terminal, in: surfaceView) } label: {
-            Label("Terminal", systemImage: "terminal")
-        }
-        .buttonStyle(.borderless)
-        .focusable(false)
-        .font(.caption)
-        .padding(.horizontal, 9).padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .padding(6)
-        .help("Show this pane's terminal instead of its conversation")
+        Button("Terminal", systemImage: "terminal") { VigilPaneFaces.shared.show(.terminal, in: surfaceView) }
+            .labelStyle(.titleAndIcon)
+            .buttonStyle(.ink(.overTerminal))
+            .inkTabStops(false)
+            .focusable(false)
+            .padding(6)
+            .inkTip("Show this pane's terminal instead of its conversation")
     }
 
     /// Text drawn for the ground under it: light text on a dark terminal.

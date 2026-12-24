@@ -89,17 +89,15 @@ struct VigilPhoneRoot: View {
         // (the Mac spawns, then its directory lists the pane).
         .overlay(alignment: .top) {
             if let birth = model.creating, model.composing == nil {
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text("Creating \(birth.noun)…").font(.callout)
+                InkInline(.gap(.sm)) {
+                    InkSpinner()
+                    Text("Creating \(birth.noun)…").ink()
                 }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .glassEffect(.regular, in: Capsule())
-                .padding(.top, 4)
+                .inkFloating(.float.radius(.capsule))
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(.snappy, value: model.creating != nil)
+        .animation(.inkSettle, value: model.creating != nil)
         // The sheet says its own failure; anywhere else, this does.
         .alert(model.failure?.title ?? "", isPresented: Binding(
             get: { model.failure != nil && model.composing == nil },
@@ -133,6 +131,7 @@ struct VigilPhoneRoot: View {
         } message: { closing in
             Text("\(closing.busy.joined(separator: ", ")) still running on \(closing.host.name). Closing the \(closing.tab ? "tab" : "pane") kills it; Recently closed can bring it back for a while.")
         }
+        .vigilLook()
     }
 
     private var closeTitle: String { model.closing?.tab == true ? "Close tab?" : "Close pane?" }
@@ -187,13 +186,14 @@ struct HomeView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 if let why = model.unlinked {
-                    ContentUnavailableView("Not connected", systemImage: "point.3.connected.trianglepath.dotted",
-                                           description: Text("vigil could not reach your devices: \(why)"))
-                        .padding(.top, 80)
+                    InkEmpty("Not connected", detail: "vigil could not reach your devices: \(why)",
+                             symbol: "point.3.connected.trianglepath.dotted", tone: .bad)
+                        .containerRelativeFrame(.vertical)
                 } else if tree.isEmpty {
-                    ContentUnavailableView("No Macs yet", systemImage: "desktopcomputer",
-                                           description: Text("A Mac shows up here once it is paired with this iPhone and runs vigil. Pair it in Settings (⚙︎)."))
-                        .padding(.top, 80)
+                    InkEmpty("No Macs yet",
+                             detail: "A Mac shows up here once it is paired with this iPhone and runs vigil. Pair it in Settings (⚙︎).",
+                             symbol: "desktopcomputer")
+                        .containerRelativeFrame(.vertical)
                 }
                 let pinned = model.pinnedNodes
                 if !pinned.isEmpty { PinnedList(nodes: pinned) }
@@ -202,8 +202,9 @@ struct HomeView: View {
                 }
                 if !model.burials.isEmpty { BurialTray() }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .ink(.pad(.horizontal, .sm).pad(.vertical, .xs))
+            // A tree is read at a glance, a step under a page's type.
+            .controlSize(.small)
         }
         .coordinateSpace(name: Self.treeSpace)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { model.treeSize($0) }
@@ -249,14 +250,10 @@ struct PinnedList: View {
     @EnvironmentObject private var model: VigilPhone
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Label("Pinned", systemImage: PinMark.symbol)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 2)
+        InkStack(.step.gap(.sm)) {
+            Label("Pinned", systemImage: PinMark.symbol).ink(.label.ink(.muted))
             ForEach(nodes) { node in
-                HStack(spacing: 8) {
+                InkInline(.gap(.sm)) {
                     Group {
                         if let ref = node.pane {
                             NavigationLink(value: ref) { label(node) }.buttonStyle(.plain)
@@ -264,43 +261,33 @@ struct PinnedList: View {
                             label(node)
                         }
                     }
-                    Button { model.pin(node, false) } label: {
-                        Image(systemName: PinMark.unpinSymbol)
-                            .frame(width: 36, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Unpin \(node.path ?? node.title)")
+                    Button("Unpin \(node.path ?? node.title)", systemImage: PinMark.unpinSymbol) { model.pin(node, false) }
+                        .buttonStyle(.tool)
                 }
-                .padding(.horizontal, 8)
             }
         }
-        .padding(.vertical, 6)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-        .padding(.bottom, 6)
     }
 
     /// A pane by its state and its words; a workspace or a tab by its panes'
     /// dots and what it is.
     private func label(_ node: VigilPhone.Node) -> some View {
-        HStack(spacing: 8) {
+        InkInline(.gap(.sm)) {
             if node.kind == .pane {
-                Circle().fill(node.alive ? (node.state ?? .idle).tint : Color.gray.opacity(0.3)).frame(width: 8, height: 8)
+                Image(systemName: "circle.fill").imageScale(.small)
+                    .ink(.size(.xs).ink(node.alive ? .color((node.state ?? .idle).hue) : .faint))
             } else {
-                Text(node.emoji ?? "·").font(.caption).frame(width: 8)
+                Text(node.emoji ?? "·").ink(.detail)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(node.path ?? node.title).font(.subheadline).lineLimit(1)
+            InkStack(.gap(.xs)) {
+                Text(node.path ?? node.title).ink().lineLimit(1)
                 Text([model.host(of: node)?.name, node.kind == .pane ? node.words : (node.kind == .tab ? "Tab" : "Workspace")]
                     .compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    .ink(.caption).lineLimit(1)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
             if node.kind != .pane { PaneDots(dots: node.cluster, sizes: TreeNodeView.markSizes) }
         }
         .opacity(ParkedFade.of(node.leaves.map { $0.glance?.parking }))
-        .padding(.vertical, 3)
         .contentShape(Rectangle())
     }
 }
@@ -319,29 +306,29 @@ enum PinMark {
 struct BurialTray: View {
     @EnvironmentObject private var model: VigilPhone
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("Recently closed", systemImage: "trash").font(.caption).foregroundStyle(.secondary)
-            if let error = model.burialError {
-                Text(error).font(.caption2).foregroundStyle(Color.orange)
-            }
+        InkStack(.pad(.sm)) {
+            Label("Recently closed", systemImage: "trash").ink(.label.ink(.muted))
+            if let error = model.burialError { InkNote(error, .warning) }
             ForEach(model.burials) { burial in
-                HStack(spacing: 8) {
-                    Text(burial.emoji ?? "").frame(width: 18)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(burial.label).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                InkInline(.gap(.sm)) {
+                    Text(burial.emoji ?? "").ink().frame(width: TreeNodeView.tree.face)
+                    InkStack(.gap(.xs)) {
+                        Text(burial.label).ink(.body.ink(.muted)).lineLimit(1)
                         Text([burial.from, "on \(burial.host.name)"].compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                            .ink(.caption).lineLimit(1)
                     }
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 0)
                     Group {
                         if burial.conflict { Text("Ownership conflict") }
                         else if burial.until == .distantFuture { Text("Recovered") }
-                        else { Text(timerInterval: Date()...burial.until, countsDown: true) }
+                        else {
+                            // A timer's text takes all the width it is offered.
+                            Text(timerInterval: Date()...burial.until, countsDown: true)
+                                .multilineTextAlignment(.trailing).frame(width: 44)
+                        }
                     }
-                        .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                        .frame(width: 44, alignment: .trailing)
+                    .ink(.caption.face(.figures).ink(.muted))
                 }
-                .padding(.vertical, 4)
                 .contentShape(Rectangle())
                 .onTapGesture { model.settle(burial, undo: true) }
                 .contextMenu {
@@ -352,8 +339,6 @@ struct BurialTray: View {
                 .accessibilityHint("Brings it back where it was")
             }
         }
-        .padding(.top, 10)
-        .padding(.horizontal, 8)
     }
 }
 
@@ -399,9 +384,8 @@ struct TreeNodeView: View {
                                     }
                                 })
             }
-            .font(.caption)
         } else if let status = PaneSwitchLabel.shows(node.glance?.resume) {
-            PaneSwitchLabel(status: status).font(.caption)
+            PaneSwitchLabel(status: status)
         }
     }
 
@@ -447,25 +431,20 @@ struct TreeNodeView: View {
                 GlanceRow(node: node, glance: glance, accountLabel: { accountLabel }) { marks }
             } else {
                 face.frame(width: Self.tree.face)
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 5) {
-                        Text(node.title)
-                            .font(font)
-                            .foregroundStyle(node.alive ? .primary : .secondary)
-                            .lineLimit(1)
-                        if foldable && folded { ThreadFoldedCount(count: node.children.count, size: 11) }
+                InkStack(.gap(.xs)) {
+                    InkInline(.gap(.xs)) {
+                        Text(node.title).ink(name.ink(node.alive ? .strong : .muted)).lineLimit(1)
+                        if foldable && folded { ThreadFoldedCount(count: node.children.count) }
                         marks
                     }
                     if let sub = node.subtitle {
-                        Text(sub).font(.caption2)
-                            .foregroundStyle(sub.hasPrefix("connecting") ? .secondary : Color.orange)
-                            .lineLimit(1)
+                        Text(sub).ink(sub.hasPrefix("connecting") ? .caption : .caption.ink(.tone(.warn))).lineLimit(1)
                     }
                 }
             }
             Spacer(minLength: 4)
             if node.kind == .pane && !node.alive && node.ended == nil && node.glance?.parking == nil {
-                Text("Not running").font(.caption2).foregroundStyle(.tertiary)
+                Text("Not running").ink(.caption)
             }
             if node.kind == .pane || folded {
                 PhonePaneProblems(leaves: node.leaves) { ref in
@@ -478,24 +457,18 @@ struct TreeNodeView: View {
             // A Mac's own `+`: a workspace there, its Mac obvious.
             if node.kind == .host, let host = model.host(of: node), let down = model.down[host.id],
                down.withheld, let url = VigilWire.renewalLink(refusal: down.reason, root: host.id) {
-                Link("Open in Authz Devices", destination: url).font(.caption)
+                Link("Open in Authz Devices", destination: url).buttonStyle(.ink)
             }
             if node.kind == .host, let host = model.host(of: node), model.reachable(host) {
-                Menu { QuickCreateItems(host: host) } label: {
-                    Image(systemName: "plus").font(.body.weight(.medium))
-                        .frame(width: 36, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .disabled(model.creating != nil)
-                .accessibilityLabel("New workspace on \(host.name)")
+                InkToolMenu("New workspace on \(host.name)", symbol: "plus") { QuickCreateItems(host: host) }
+                    .disabled(model.creating != nil)
             }
         }
-        .padding(.vertical, node.kind == .host ? 5 : 4)
+        .padding(.vertical, 4)
         .padding(.leading, Self.tree.leading(depth))
         .padding(.trailing, Self.tree.edge)
         .frame(minHeight: 32)
-        .background(node.kind == .host ? Color.secondary.opacity(0.08) : .clear,
-                    in: RoundedRectangle(cornerRadius: 8))
+        .ink(node.kind == .host ? .macRow : .plain)
         .padding(.top, node.kind == .host ? 6 : 0)
         .contentShape(Rectangle())
 
@@ -596,19 +569,14 @@ struct TreeNodeView: View {
             ForEach(member.rows, id: \.key) { sub in
                 NavigationLink(value: ref) {
                     HStack(spacing: Self.gap) {
-                        Image(systemName: "arrow.turn.down.right").font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: Self.tree.face)
-                        Text(sub.title).font(.footnote).lineLimit(1)
-                        if let caption = sub.caption {
-                            Text(caption).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
-                        }
+                        Image(systemName: "arrow.turn.down.right").ink(.caption.ink(.muted)).frame(width: Self.tree.face)
+                        Text(sub.title).ink(.detail).lineLimit(1)
+                        if let caption = sub.caption { Text(caption).ink(.caption).lineLimit(1) }
                         Spacer(minLength: 4)
                         // Its own dot, drawn as every agent's is; the pane's
                         // row above no longer repeats it (`PaneDot`).
                         PaneDots(dots: [.agent], sizes: Self.markSizes)
                     }
-                    .foregroundStyle(.secondary)
                     .padding(.leading, Self.tree.leading(depth + sub.depth))
                     .padding(.trailing, Self.tree.edge)
                     .frame(minHeight: 26)
@@ -640,27 +608,25 @@ struct TreeNodeView: View {
         // broken; its long press opens them.
         PhoneWatchMark(refs: (node.kind == .pane ? [node] : (folded ? node.leaves : [])).compactMap(\.pane), sizes: Self.markSizes)
         if node.onAnotherMac {
-            Image(systemName: "laptopcomputer").font(.caption2.weight(.bold)).foregroundStyle(.cyan)
+            Image(systemName: "laptopcomputer").ink(.caption.weight(.semibold).ink(.color(.looker)))
                 .accessibilityLabel("Open on another Mac right now")
         }
         if node.pinned {
-            Image(systemName: PinMark.symbol).font(.caption2).foregroundStyle(.primary.opacity(0.75))
+            Image(systemName: PinMark.symbol).ink(.caption.ink(.muted))
                 .accessibilityLabel("Pinned")
         }
     }
 
     private func toggle() {
-        withAnimation(.snappy(duration: 0.2)) {
+        withAnimation(.inkSettle) {
             if folded { model.collapsed.remove(node.id) } else { model.collapsed.insert(node.id) }
         }
     }
 
-    private var font: Font {
+    private var name: InkStyle {
         switch node.kind {
-        case .host: return .subheadline.weight(.semibold)
-        case .workspace: return .subheadline.weight(.semibold)
-        case .tab: return .subheadline
-        case .pane: return .subheadline
+        case .host, .workspace: .workspaceName
+        case .tab, .pane: .body
         }
     }
 
@@ -671,13 +637,13 @@ struct TreeNodeView: View {
         if case .agent(let agent) = node.face, PaneAgentMark.knows(agent) {
             PaneAgentMark(agent: agent, size: 15, tint: node.glance?.member?.tint)
         } else if let emoji = node.emoji {
-            Text(emoji).font(font)
+            Text(emoji).ink(name)
         } else {
             switch node.kind {
-            case .host: Image(systemName: "desktopcomputer").font(.footnote).foregroundStyle(.secondary)
-            case .tab: Image(systemName: "rectangle.on.rectangle").font(.caption2).foregroundStyle(.secondary)
-            case .workspace: Text("·").font(font).foregroundStyle(.secondary)
-            case .pane: Image(systemName: "terminal").font(.caption2).foregroundStyle(.secondary)
+            case .host: Image(systemName: "desktopcomputer").ink(.detail)
+            case .tab: Image(systemName: "rectangle.on.rectangle").ink(.caption)
+            case .workspace: Text("·").ink(name.ink(.muted))
+            case .pane: Image(systemName: "terminal").ink(.caption)
             }
         }
     }
@@ -719,11 +685,10 @@ private struct PhoneParkComposer: View {
         PaneParkComposer(draft: draft, choose: { action, status in
             model.choosePark(action, ref: ref, expecting: status, conversation: nil, instance: nil)
         }, copy: { UIPasteboard.general.string = $0 }) {
-            TextField("Message for this conversation", text: Binding(get: { draft.words }, set: draft.edited), axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(2, reservesSpace: true)
+            InkTextArea(text: Binding(get: { draft.words }, set: draft.edited), prompt: "Message for this conversation", lines: 2...6)
                 .accessibilityLabel("Draft for parked agent")
-        }.padding(.horizontal, 8).padding(.vertical, 4)
+        }
+        .ink(.pad(.sm))
     }
 }
 
@@ -792,10 +757,10 @@ struct ConflictDetail: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            Form {
                 Section {
-                    Text(conflict.headline(here: "its Mac")).font(.callout.weight(.semibold))
-                    Text(conflict.meaning(here: "its Mac")).font(.footnote).foregroundStyle(.secondary)
+                    Text(conflict.headline(here: "its Mac")).ink(.body.weight(.semibold))
+                    Text(conflict.meaning(here: "its Mac")).ink(.detail)
                 }
                 Section { LabeledContent("The same on both", value: PaneConflict.size(conflict.shared)) }
                 side("Its Mac", conflict.here, whole: true)
@@ -810,8 +775,11 @@ struct ConflictDetail: View {
                     } else if !complete {
                         Text("This Mac has not supplied a verified checkpoint. Review the copies on the pane’s Mac.")
                     }
-                }.disabled(busy)
+                }
+                .buttonStyle(.ink)
+                .disabled(busy)
             }
+            .inkControls()
             .navigationTitle(conflict.writers == .both ? "Two conversations" : "Two copies")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -833,23 +801,20 @@ struct ConflictDetail: View {
 
     private func side(_ name: String, _ side: PaneConflict.Side, whole: Bool) -> some View {
         Section(name) {
-            Text(conflict.tail(side)).font(.callout)
+            Text(conflict.tail(side)).ink()
             if let written = side.written {
                 LabeledContent("Last written", value: Date(timeIntervalSince1970: written).formatted(.relative(presentation: .named)))
             }
             if let prompt = side.prompt { fact("Last asked", prompt) }
             if let said = side.said { fact("Last said", said) }
-            if !whole {
-                Label("Not all of it has arrived on its Mac yet.", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote).foregroundStyle(.orange)
-            }
+            if !whole { InkNote("Not all of it has arrived on its Mac yet.", .warning) }
         }
     }
 
     private func fact(_ name: String, _ words: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(name).font(.caption).foregroundStyle(.secondary)
-            Text(words).font(.callout)
+        InkStack(.gap(.sm)) {
+            Text(name).ink(.detail)
+            Text(words).ink()
         }
     }
 }
@@ -871,36 +836,34 @@ struct GlanceRow<AccountLabel: View, Marks: View>: View {
     @ViewBuilder let marks: () -> Marks
 
     private var state: AgentState { node.state ?? .idle }
+    private static var glyph: CGFloat { 16 }
+    private static var gap: CGFloat { 5 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
+        InkStack(.gap(.sm)) {
+            HStack(spacing: Self.gap) {
                 Image(systemName: state.symbol)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(state.tint)
-                    .frame(width: 16)
+                    .ink(.detail.weight(.semibold).ink(.color(state.hue)))
+                    .frame(width: Self.glyph)
                     .accessibilityLabel(state.words(node.flavor))
                 if case .agent(let agent) = node.face, PaneAgentMark.knows(agent) {
                     PaneAgentMark(agent: agent, size: 15, tint: node.glance?.member?.tint)
                 } else if let e = node.emoji {
-                    Text(e).font(.subheadline)
+                    Text(e).ink()
                 }
-                Text(node.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(node.title).ink(.workspaceName).lineLimit(1)
                 accountLabel()
-                Image(systemName: "bubble.left.and.text.bubble.right")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                Image(systemName: "bubble.left.and.text.bubble.right").ink(.caption)
                     .accessibilityLabel("A conversation with \(glance.agent)")
                 // Its conversation was forked from another (`Fork`).
                 if glance.forkedFrom != nil {
-                    Image(systemName: "arrow.branch")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    Image(systemName: "arrow.branch").ink(.caption.weight(.semibold))
                         .accessibilityLabel("A fork of another conversation")
                 }
                 marks()
             }
-            card.padding(.leading, 21)
+            // Under the name, the glyph's column clear.
+            card.padding(.leading, Self.glyph + Self.gap)
         }
     }
 
@@ -911,64 +874,45 @@ struct GlanceRow<AccountLabel: View, Marks: View>: View {
     /// runs in the background and a footer of its context and when it
     /// spoke. With none of them, the state's words: never a blank row.
     private var card: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        InkStack(.step.gap(.sm)) {
             if let goal = glance.goal { PaneGoalRow(goal: goal) }
             if let prompt = glance.prompt {
-                Text(prompt)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.leading, 28)
-                    .accessibilityLabel("You asked: \(prompt)")
+                HStack(spacing: 0) {
+                    // On the person's side, never the card's whole width.
+                    Spacer(minLength: 28)
+                    Text(prompt).lineLimit(3).ink(.asked)
+                }
+                .accessibilityLabel("You asked: \(prompt)")
             }
             if let said = glance.said {
                 MarkdownView(said)
-                    .markdownStyle(MarkdownStyle(textStyle: .footnote, ink: .primary, measure: nil).preview(lines: 18))
+                    .markdownStyle(.detail.ink(.strong), lines: 18)
             }
-            if let now { now.lineLimit(state == .blocked ? 3 : 1) }
-            if now == nil && glance.said == nil && glance.prompt == nil {
-                Text(state.words(node.flavor)).font(.footnote).foregroundStyle(.secondary)
+            // What it asks you (blocked) or runs (a tool call), its first line.
+            if state == .blocked {
+                Text(glance.question ?? state.words(node.flavor)).ink(.detail.untrimmed().ink(.color(state.hue))).lineLimit(3)
+            } else if let action = glance.action {
+                Text(action.line).ink(action.shell ? .code.ink(.muted) : .detail).lineLimit(1)
+            } else if glance.said == nil && glance.prompt == nil {
+                Text(state.words(node.flavor)).ink(.detail)
             }
             // What the first of its background work does, in its words. How
             // much runs is the row's marks: a dot per agent, the gears, the
             // antenna, as on the Mac.
             if let title = glance.background?.title {
-                Text(title)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                Text(title).ink(.detail).lineLimit(1)
             }
             if hasFooter {
-                HStack(spacing: 10) {
+                InkInline(.caption.gap(.sm)) {
                     if let context = glance.context { ContextMeter(percent: context) }
                     Spacer(minLength: 0)
                     // Last words are the past: an hour-old line must not
                     // pass for one said now.
                     if glance.said != nil, let at = glance.saidAt { Text(Self.ago(at)) }
                 }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    /// What it asks you (blocked) or runs (a tool call), its first line.
-    private var now: Text? {
-        if state == .blocked {
-            return Text(glance.question ?? state.words(node.flavor)).font(.footnote).foregroundStyle(state.tint)
-        }
-        guard let action = glance.action else { return nil }
-        return Text(action.line).font(action.shell ? .footnote.monospaced() : .footnote).foregroundStyle(.secondary)
     }
 
     private var hasFooter: Bool {
@@ -1103,12 +1047,12 @@ struct PanePreview: View {
                     return .init(grid: grid, contentScale: 2, scale: scale, anchorBottom: true)
                 }
             } else if denied {
-                Text("preview limit").font(.caption2).foregroundStyle(.tertiary).padding(6)
+                Text("preview limit").ink(.caption).ink(.pad(.sm))
             }
         }
         .frame(height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08)))
+        .clipShape(ContainerRelativeShape())
+        .ink(.radius(.md).edge(.hairline))
         // The model hands this row a slot by its place in the viewport;
         // a row dials only while it holds one, and drops its view (the
         // model already ended the surface) when the slot moves on.
@@ -1182,22 +1126,16 @@ struct KeyStrip: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Button { surface.keyboardWanted = false } label: {
-                    Image(systemName: "keyboard.chevron.compact.down")
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Color.secondary.opacity(0.2), in: Capsule())
-                }
+            InkInline(.pad(.horizontal, .sm).pad(.vertical, .xs).gap(.sm)) {
+                Button { surface.keyboardWanted = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
+                    .accessibilityLabel("Hide the keyboard")
                 key("esc", "\u{1b}")
                 key("tab", "\t")
-                Button {
+                Button("ctrl") {
                     ctrl.toggle()
                     surface.stickyControl = ctrl
-                } label: {
-                    Text("ctrl").font(.caption.monospaced())
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(ctrl ? Color.accentColor : Color.secondary.opacity(0.2), in: Capsule())
                 }
+                .buttonStyle(.ink(.terminalKey, on: ctrl))
                 key("^C", "\u{03}")
                 key("^D", "\u{04}")
                 key("^Z", "\u{1a}")
@@ -1211,23 +1149,21 @@ struct KeyStrip: View {
                 key("/", "/"); key("-", "-"); key("|", "|"); key("~", "~")
                 Button {
                     surface.pasteClipboard()
-                } label: { Image(systemName: "doc.on.clipboard").padding(.horizontal, 10).padding(.vertical, 6) }
+                } label: { Image(systemName: "doc.on.clipboard") }
+                .accessibilityLabel("Paste")
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .buttonStyle(.ink(.terminalKey))
+            .controlSize(.small)
         }
         .background(.ultraThinMaterial)
+        .vigilLook()
         .onChange(of: surface.keyboardWanted) { _, up in if !up { ctrl = false; surface.stickyControl = false } }
     }
 
     private func key(_ label: String, _ keys: String) -> some View {
-        Button {
+        Button(label) {
             surface.sendKeys(keys)
             if ctrl { ctrl = false; surface.stickyControl = false }
-        } label: {
-            Text(label).font(.caption.monospaced())
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(Color.secondary.opacity(0.2), in: Capsule())
         }
     }
 }
@@ -1722,9 +1658,9 @@ struct PaneScreen: View {
                         SurfaceHost(view: surfaceView, purpose: "own screen", interactive: true, visible: true) { _, _ in .own }
                     }
                 } else if let error {
-                    Text(error).foregroundStyle(Color.orange).padding()
+                    InkEmpty("Not attached", detail: error, tone: .bad)
                 } else {
-                    ProgressView("attaching…")
+                    InkEmpty("Attaching", busy: true)
                 }
                 if let surfaceView, parked == nil {
                     ArrowStick(
@@ -1749,7 +1685,7 @@ struct PaneScreen: View {
                 // the terminal and the changes have none, so the title does.
                 PaneTitle(title: node?.path ?? current.title, state: mode == .conversation ? nil : node?.words,
                           host: current.host.name,
-                          tint: node?.alive == false ? .secondary : (node?.state ?? .idle).tint)
+                          hue: node?.alive == false ? .secondary : (node?.state ?? .idle).hue)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if let node { PhonePaneProblems(leaves: [node], onScreen: true) { _ in setMode(.terminal) } }
@@ -1950,17 +1886,17 @@ struct PaneTitle: View {
     /// "Working", "Waiting for you"…; nil where the view below says it.
     let state: String?
     let host: String
-    let tint: Color
+    let hue: Color
     var body: some View {
-        VStack(spacing: 1) {
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-            let lead = (state.map { Text("\(Text($0).foregroundStyle(tint)) · ") } ?? Text(""))
-                .font(.caption2.weight(.medium))
-            Text("\(lead)\(Text(host).font(.caption2).foregroundStyle(.secondary))")
+        InkStack(.gap(.xs), align: .center) {
+            Text(title).ink(.workspaceName)
+            // One text, so what does not fit is cut at its end.
+            let lead = state.map { Text("\(Text($0).foregroundStyle(hue).fontWeight(.medium)) · ") } ?? Text("")
+            Text("\(lead)\(Text(host))").ink(.caption)
         }
         .lineLimit(1)
-        .padding(.horizontal, 14).padding(.vertical, 6)
-        .glassEffect(.regular, in: Capsule())
+        .inkFloating(.float.radius(.capsule).pad(.horizontal, .edge).pad(.vertical, .sm))
+        .controlSize(.small)
     }
 }
 
@@ -1986,33 +1922,27 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            Form {
                 Section {
                     ForEach(authz.macs) { mac in
-                        HStack(spacing: 12) {
-                            Image(systemName: "laptopcomputer").font(.title3).foregroundStyle(.secondary).frame(width: 30)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(mac.name).font(.headline)
-                                Text(workspaces(mac)).font(.caption).foregroundStyle(.secondary)
-                                Text(connection(mac)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
+                        InkRow(mac.name, detail: workspaces(mac) + "\n" + connection(mac), symbol: "laptopcomputer") {
                             if let row = mac.enrollment, row.action == .pair {
-                                Button("Pair") { authz.pair(mac) }.buttonStyle(.borderedProminent)
+                                Button("Pair") { authz.pair(mac) }.buttonStyle(.prominent)
                             } else if let row = mac.enrollment, row.action != nil,
                                       let url = VigilWire.devicesLink(root: mac.id) {
-                                Link("Open in Authz Devices", destination: url)
+                                Link("Open in Authz Devices", destination: url).buttonStyle(.ink)
                             } else if mac.enrollment?.isPending == true || mac.state == .pairing {
-                                ProgressView()
+                                InkSpinner()
                             }
                         }
                     }
                 } header: { Text("Macs") } footer: {
-                    Text("Pairing is approved on the Mac by its owner. A paired Mac running vigil shows its workspaces here.")
+                    Text("Pairing is approved on the Mac by its owner. A paired Mac running vigil shows its workspaces here.").ink(.detail)
                 }
                 SoundsSection()
                 ReceiptsSection(receipts: model.receipts)
             }
+            .inkControls()
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
@@ -2044,17 +1974,17 @@ struct SoundsSection: View {
     var body: some View {
         Section {
             ForEach(Rings.Moment.allCases, id: \.self) { moment in
-                Picker(Self.name(moment), selection: Binding(
+                InkSelect(Self.name(moment), selection: Binding(
                     get: { rings[moment] },
                     set: { rings[moment] = $0; VigilAgents.rings = rings }
-                )) {
-                    Text("Off").tag(Rings.Loud.off)
-                    Text("Sound").tag(Rings.Loud.sound)
-                    Text("Through Focus").tag(Rings.Loud.through)
-                }
+                ), options: [
+                    InkSelectOption(.off, "Off"),
+                    InkSelectOption(.sound, "Sound"),
+                    InkSelectOption(.through, "Through Focus"),
+                ])
             }
         } header: { Text("Sounds, for what you pin") } footer: {
-            Text("Sound follows this iPhone: the silent switch, Do Not Disturb and a Focus hold it back. Through Focus passes them. A pane that is not pinned never sounds. Off still shows it.")
+            Text("Sound follows this iPhone: the silent switch, Do Not Disturb and a Focus hold it back. Through Focus passes them. A pane that is not pinned never sounds. Off still shows it.").ink(.detail)
         }
     }
 
@@ -2073,8 +2003,8 @@ struct ReceiptsSection: View {
     var body: some View {
         Section("Receipts") {
             ForEach(receipts.all.suffix(60).reversed()) { receipt in
-                Text(receipt.line).font(.caption2.monospaced())
-                    .foregroundStyle(receipt.level == .info ? Color.secondary : receipt.level == .warn ? Color.orange : Color.red)
+                Text(receipt.line)
+                    .ink(.code.untrimmed().ink(receipt.level == .info ? .muted : receipt.level == .warn ? .tone(.warn) : .tone(.bad)))
             }
         }
     }
@@ -2099,12 +2029,11 @@ struct PhoneCopyDetails: View, Identifiable {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            InkScreen("Conversation Details") {
                 VigilTranscriptCopies(conversation: conversation, home: host.name) { ref in
                     try follow(ref, host)
-                }.padding()
+                }
             }
-            .navigationTitle("Conversation Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

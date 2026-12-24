@@ -1,3 +1,4 @@
+import Ink
 import SwiftUI
 import VigilWire
 
@@ -6,24 +7,20 @@ struct MoveProofs: View {
     let answers: Move.MoveAnswers
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        InkStack(.gap(.sm)) {
             line(answers.copy, answers.copyCheckpoint, "doc.on.doc")
             line(answers.release, answers.releaseCheckpoint, "desktopcomputer")
         }
     }
 
     private func line(_ words: String, _ checkpoint: String?, _ symbol: String) -> some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(words)
+        InkRow(symbol: symbol) {
+            InkStack(.gap(.xs)) {
+                Text(words).ink()
                 if let checkpoint {
-                    Text("Checkpoint " + checkpoint.prefix(12))
-                        .font(.caption.monospaced()).foregroundStyle(.secondary)
-                        .help(checkpoint)
+                    Text("Checkpoint " + checkpoint.prefix(12)).ink(.caption.face(.code)).help(checkpoint)
                 }
             }
-        } icon: {
-            Image(systemName: symbol).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
     }

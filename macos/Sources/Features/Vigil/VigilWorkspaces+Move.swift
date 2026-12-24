@@ -2471,7 +2471,7 @@ extension VigilWorkspaces {
             contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
-        panel.contentViewController = NSHostingController(rootView: MoveDialog(model: model))
+        panel.contentViewController = NSHostingController(rootView: MoveDialog(model: model).vigilLook(.regular))
         let parent = NSApp.keyWindow ?? NSApp.mainWindow
         let workspace = model.workspace
         model.close = { [weak self] outcome in

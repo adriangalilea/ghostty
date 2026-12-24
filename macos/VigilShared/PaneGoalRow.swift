@@ -1,3 +1,4 @@
+import Ink
 import SwiftUI
 import VigilWire
 
@@ -27,12 +28,11 @@ struct PaneGoalRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label("Goal · \(status)", systemImage: "target")
-            Text(verbatim: goal.objective).lineLimit(2)
-            Text(verbatim: usage).foregroundStyle(.secondary)
+        InkStack(.gap(.xs)) {
+            Label("Goal · \(status)", systemImage: "target").ink(.label)
+            Text(verbatim: goal.objective).ink(.detail.ink(.strong)).lineLimit(2)
+            Text(verbatim: usage).ink(.caption.face(.figures))
         }
-        .font(.caption)
         .accessibilityElement(children: .combine)
         .help(goal.objective)
     }

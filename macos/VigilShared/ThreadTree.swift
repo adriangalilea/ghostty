@@ -1,3 +1,4 @@
+import Ink
 import SwiftUI
 
 // A tree that folds by its thread lines, as a comment thread does (ui's
@@ -11,8 +12,7 @@ import SwiftUI
 // (`ThreadChildren`), a folded row's count (`ThreadFolded`). The rows, what
 // folds them and what they hold are their owner's: the Mac's sidebar and the
 // phone's tree draw different rows over different models and share these.
-// It imports SwiftUI alone, so it moves to swift-utils' Ink as it stands
-// when a third tree wants it.
+// It moves to swift-utils' Ink when a third tree wants it.
 
 /// The tree's columns. A row at a level starts `leading(level)` in; its
 /// face is `face` wide; the line of a row runs under the middle of its face,
@@ -57,11 +57,12 @@ struct ThreadChildren<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     @State private var lit = false
+    @Environment(\.inkLook) private var look
 
     var body: some View {
         VStack(alignment: .leading, spacing: spacing, content: content)
-            .opacity(lit ? 0.4 : 1)
-            .animation(.easeOut(duration: 0.12), value: lit)
+            .opacity(lit ? look.theme.dim : 1)
+            .animation(.inkFlick, value: lit)
             .overlay(alignment: .leading) { line }
     }
 
@@ -97,8 +98,6 @@ struct ThreadChildren<Content: View>: View {
 /// thread line is, with the same word to its owner.
 struct ThreadFolded: View {
     let count: Int
-    /// The point size of its digits.
-    var size: CGFloat = 9
     var hovering: (Bool) -> Void = { _ in }
     let open: () -> Void
 
@@ -109,8 +108,7 @@ struct ThreadFolded: View {
             light(false)
             open()
         } label: {
-            ThreadFoldedCount(count: count, size: size)
-                .overlay(Capsule().fill(Color.accentColor.opacity(lit ? 0.45 : 0)))
+            ThreadFoldedCount(count: count, lit: lit)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -130,16 +128,10 @@ struct ThreadFolded: View {
 /// that folds on a press anywhere).
 struct ThreadFoldedCount: View {
     let count: Int
-    var size: CGFloat = 9
+    var lit = false
 
     var body: some View {
-        Text("+\(count)")
-            .font(.system(size: size, weight: .medium).monospacedDigit())
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(Capsule().fill(Color.primary.opacity(0.08)))
-            .fixedSize()
+        Text("+\(count)").ink(.foldedCount, on: lit).fixedSize()
     }
 }
 

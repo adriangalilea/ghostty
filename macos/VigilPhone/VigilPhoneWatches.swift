@@ -141,7 +141,7 @@ struct PhoneWatchesScreen: View {
     var body: some View {
         // The list scrolls itself (Ink's notices), as in the Mac's window.
         VigilWatches(boards: store.boards, host: store.host())
-            .padding()
+            .ink(.pad(.edge))
             .frame(maxHeight: .infinity, alignment: .top)
             .navigationTitle("Watches")
             .toolbarTitleDisplayMode(.inline)
@@ -158,7 +158,7 @@ struct PhonePaneWatches: View {
     var body: some View {
         NavigationStack {
             VigilPaneWatches(boards: store.boards, root: ref.host.id, pane: ref.pane, host: store.host { dismiss() })
-                .padding()
+                .ink(.pad(.edge))
                 .frame(maxHeight: .infinity, alignment: .top)
                 .navigationTitle("Watches")
                 .navigationBarTitleDisplayMode(.inline)
@@ -174,11 +174,10 @@ struct WatchesButtonLabel: View {
 
     var body: some View {
         if marks.broken > 0 {
-            HStack(spacing: 1) {
+            InkInline(.face(.figures).ink(.tone(.warn)).gap(.xxs)) {
                 Image(systemName: "binoculars.fill")
-                Text("\(marks.broken)").monospacedDigit()
+                Text("\(marks.broken)")
             }
-            .foregroundStyle(InkTone.warn.color)
         } else {
             Image(systemName: "binoculars")
         }

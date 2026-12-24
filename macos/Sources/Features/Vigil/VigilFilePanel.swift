@@ -34,7 +34,7 @@ enum VigilFilePanel {
             window.makeKeyAndOrderFront(nil)
             return
         }
-        let window = NSWindow(contentViewController: NSHostingController(rootView: page(file).frame(minWidth: 420, minHeight: 360)))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: page(file).frame(minWidth: 420, minHeight: 360).vigilLook()))
         window.title = file.name
         window.subtitle = file.shown
         window.setContentSize(NSSize(width: 900, height: 760))

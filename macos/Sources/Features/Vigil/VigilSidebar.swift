@@ -31,7 +31,7 @@ final class VigilSidebarHost: NSVisualEffectView {
             self.window?.makeFirstResponder(surface)
         }
 
-        let hosting = NSHostingView(rootView: VigilSidebarView(model: model))
+        let hosting = NSHostingView(rootView: VigilSidebarView(model: model).vigilLook())
         hosting.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hosting)
 

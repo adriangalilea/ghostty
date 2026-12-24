@@ -67,6 +67,8 @@
 		0DAA1111000000000000E053 /* VigilActivity in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E051 /* VigilActivity */; };
 		0DAA1111000000000000E061 /* MarkdownText in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E060 /* MarkdownText */; };
 		0DAA1111000000000000E071 /* Ink in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E070 /* Ink */; };
+		0DAA1111000000000000E073 /* InkChat in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E072 /* InkChat */; };
+		0DAA1111000000000000E075 /* InkChat in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E074 /* InkChat */; };
 		0DAA1111000000000000E081 /* GitKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E080 /* GitKit */; };
 		0DAA1111000000000000E091 /* GitViews in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E090 /* GitViews */; };
 		0DAA1111000000000000E083 /* GitKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0DAA1111000000000000E082 /* GitKit */; };
@@ -284,6 +286,7 @@
 				0DAA111100000000000000B6 /* Earcon in Frameworks */,
 				0DAA111100000000000000B8 /* Say in Frameworks */,
 				0DAA111100000000000000C3 /* Ink in Frameworks */,
+				0DAA1111000000000000E075 /* InkChat in Frameworks */,
 				0DAA11110000000000AA0A01 /* OwnerAuthentication in Frameworks */,
 				0DAA11110000000000AC0011 /* AuthzContract in Frameworks */,
 				0DAA11110000000000AC0013 /* AuthzContractViews in Frameworks */,
@@ -319,6 +322,7 @@
 				0DAA1111000000000000E053 /* VigilActivity in Frameworks */,
 				0DAA1111000000000000E061 /* MarkdownText in Frameworks */,
 				0DAA1111000000000000E071 /* Ink in Frameworks */,
+				0DAA1111000000000000E073 /* InkChat in Frameworks */,
 				0DAA11110000000000AA0A03 /* OwnerAuthentication in Frameworks */,
 				0DAA11110000000000AC0021 /* AuthzContract in Frameworks */,
 				0DAA11110000000000AC0023 /* AuthzContractViews in Frameworks */,
@@ -526,6 +530,7 @@
 				0DAA111100000000000000B3 /* Earcon */,
 				0DAA111100000000000000B7 /* Say */,
 				0DAA111100000000000000C2 /* Ink */,
+				0DAA1111000000000000E074 /* InkChat */,
 				0DAA11110000000000AA0A00 /* OwnerAuthentication */,
 				0DAA11110000000000AC0010 /* AuthzContract */,
 				0DAA11110000000000AC0012 /* AuthzContractViews */,
@@ -578,6 +583,7 @@
 				0DAA1111000000000000E051 /* VigilActivity */,
 				0DAA1111000000000000E060 /* MarkdownText */,
 				0DAA1111000000000000E070 /* Ink */,
+				0DAA1111000000000000E072 /* InkChat */,
 				0DAA11110000000000AA0A02 /* OwnerAuthentication */,
 				0DAA11110000000000AC0020 /* AuthzContract */,
 				0DAA11110000000000AC0022 /* AuthzContractViews */,
@@ -2017,6 +2023,8 @@
 		0DAA1111000000000000E134 /* MarkdownText */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = MarkdownText; };
 		0DAA1111000000000000E060 /* MarkdownText */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = MarkdownText; };
 		0DAA1111000000000000E070 /* Ink */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = Ink; };
+		0DAA1111000000000000E072 /* InkChat */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = InkChat; };
+		0DAA1111000000000000E074 /* InkChat */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = InkChat; };
 		0DAA11110000000000AA0A00 /* OwnerAuthentication */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = OwnerAuthentication; };
 		0DAA11110000000000AA0A02 /* OwnerAuthentication */ = {isa = XCSwiftPackageProductDependency; package = 0DAA111100000000000000C1 /* XCLocalSwiftPackageReference "swift-utils" */; productName = OwnerAuthentication; };
 		0DAA11110000000000AC0010 /* AuthzContract */ = {isa = XCSwiftPackageProductDependency; package = 0DAA11110000000000AC0001 /* XCLocalSwiftPackageReference "contract" */; productName = AuthzContract; };

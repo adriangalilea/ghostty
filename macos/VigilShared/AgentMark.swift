@@ -29,7 +29,7 @@ struct PaneAgentMark: View {
             // and gains the brand mark when AgentMarks carries it.
             Text(verbatim: Self.monogram(agent))
                 .font(.system(size: size * 0.85, weight: .bold, design: .rounded))
-                .foregroundStyle(color ?? .secondary)
+                .ink(.ink(color.map(InkPen.color) ?? .muted))
                 .frame(minWidth: size, minHeight: size)
                 .accessibilityLabel(Text(verbatim: agent))
         }

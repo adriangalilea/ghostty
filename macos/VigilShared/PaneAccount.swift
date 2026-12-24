@@ -165,39 +165,32 @@ struct ForkPicker: View, Identifiable {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: .inkBlock) {
-            HStack {
-                Text("Fork As").font(.headline)
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: .inkBlock) {
-                    switch store.reading(key) {
-                    case .facts(let facts):
-                        if let note = facts.route()?.deferral { Text(note).inkText(.detail) }
-                        ForEach(PaneAccount.lines(facts, model: facts.model, switchingFrom: nil), id: \.account.name) { line in
-                            Divider()
-                            let account = line.account
-                            AccountRow(account: account, current: account.name == current, pick: line.pick,
-                                       spent: line.spent, router: ResumeLine.router(key.agent), now: Date(),
-                                       cached: store.checking(key) || store.trouble(key) != nil, model: facts.model)
-                            HStack {
-                                Button("Beside") { fork(account, beside: true) }
-                                Button("New Tab") { fork(account, beside: false) }
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(!line.usable)
+        InkScreen("Fork As", presentation: .sheet) {
+            switch store.reading(key) {
+            case .facts(let facts):
+                if let note = facts.route()?.deferral { Text(note).ink(.detail) }
+                ForEach(PaneAccount.lines(facts, model: facts.model, switchingFrom: nil), id: \.account.name) { line in
+                    let account = line.account
+                    InkStack(.group) {
+                        AccountRow(account: account, current: account.name == current, pick: line.pick,
+                                   spent: line.spent, router: ResumeLine.router(key.agent), now: Date(),
+                                   cached: store.checking(key) || store.trouble(key) != nil, model: facts.model)
+                        InkInline {
+                            Button("Beside") { fork(account, beside: true) }
+                            Button("New Tab") { fork(account, beside: false) }
                         }
-                        if facts.accounts.isEmpty { Text("No accounts on this Mac.") }
-                    case .failed(let reason): Text(reason)
-                    case nil: ProgressView("Reading accounts…")
+                        .buttonStyle(.ink)
+                        .disabled(!line.usable)
                     }
-                    if let why = store.trouble(key) { Text(why).inkText(.detail) }
                 }
+                if facts.accounts.isEmpty { InkEmpty("No accounts on this Mac.") }
+            case .failed(let reason): InkNote(reason, .error)
+            case nil: InkEmpty("Reading accounts…", busy: true)
             }
+            if let why = store.trouble(key) { InkNote(why, .warning) }
+        } actions: {
+            Button("Cancel") { dismiss() }.buttonStyle(.ink).inkCancel()
         }
-        .padding()
         #if os(macOS)
         .frame(width: 420, height: 510)
         #endif
@@ -354,9 +347,8 @@ struct PaneAccountLabel<Card: View>: View {
 
     var body: some View {
         cued
-            .padding(.horizontal, .inkTight)
             // Under the hand it reads as what it is: something to press.
-            .background((hovered || open) ? Color.inkRowHover : .clear, in: Capsule())
+            .ink(.besideName.fill(hovered || open ? .hover : .clear))
             .contentShape(Capsule())
             #if os(macOS)
             .pointerStyle(.link)
@@ -381,7 +373,7 @@ struct PaneAccountLabel<Card: View>: View {
     private var cued: some View {
         TimelineView(.periodic(from: .now, by: 60)) { clock in
             let cue = account.cue(store.reading(account.key)?.facts, now: clock.date)
-            HStack(spacing: 2) {
+            InkInline(.gap(.xxs)) {
                 switch cue {
                 case .switching(_, let waits?):
                     Image(systemName: "clock")
@@ -396,7 +388,7 @@ struct PaneAccountLabel<Card: View>: View {
                     Text(account.profile)
                 }
             }
-            .foregroundStyle(PaneAccount.tint(cue))
+            .ink(.size(.xs).ink(PaneAccount.pen(cue)))
             .lineLimit(1)
         }
     }
@@ -411,7 +403,7 @@ struct PaneSwitchLabel: View {
 
     var body: some View {
         let failed = status.phase.needsPerson
-        HStack(spacing: 2) {
+        InkInline(.besideName.ink(failed ? .tone(.bad) : .muted)) {
             Text("→ " + status.account)
             if failed {
                 Image(systemName: "exclamationmark.circle.fill")
@@ -420,8 +412,6 @@ struct PaneSwitchLabel: View {
                     .symbolEffect(.rotate, options: .repeating, isActive: status.phase != .waiting)
             }
         }
-        .foregroundStyle(failed ? InkTone.bad.color : .secondary)
-        .padding(.horizontal, .inkTight)
         .lineLimit(1)
     }
 
@@ -432,11 +422,11 @@ struct PaneSwitchLabel: View {
 }
 
 extension PaneAccount {
-    static func tint(_ cue: Cue) -> Color {
+    static func pen(_ cue: Cue) -> InkPen {
         switch cue {
-        case .plain, .switching: .secondary
-        case .near: InkTone.warn.color
-        case .out, .failed: InkTone.bad.color
+        case .plain, .switching: .muted
+        case .near: .tone(.warn)
+        case .out, .failed: .tone(.bad)
         }
     }
 }
@@ -458,9 +448,10 @@ struct PaneAccountCard: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { clock in
-            content(now: clock.date).frame(maxWidth: .infinity, alignment: .leading)
+            InkStack(.pane) { content(now: clock.date) }
         }
-        .padding(.inkBlock)
+        .buttonStyle(.ink)
+        .vigilOffTree()
         .task(id: account.key) { store.want(account.key, current: true, ask: read) }
         // Another run of the agent: what was asked of the one before is over.
         .onChange(of: account.menu?.instance) { question = nil; receipt = nil }
@@ -476,101 +467,91 @@ struct PaneAccountCard: View {
         let reading = store.reading(account.key)
         let lines = account.lines(reading?.facts)
         let cached = store.checking(account.key) || store.trouble(account.key) != nil
-        VStack(alignment: .leading, spacing: .inkBlock) {
-            if sending || awaited {
-                working("Restarting…")
-            } else if let question {
-                ask(question)
-            } else if let status = account.switching, status.phase != .waiting {
-                working(status.phase == .ending ? "Ending \(account.agentName)…"
-                        : status.account == account.profile ? "Reopening…" : "Reopening on \(status.account)…")
-            } else {
-                if let status = account.switching { waiting(status) }
-                if let failed = account.failed {
-                    Text(failed.said ?? "The move to \(failed.account) \(failed.phase.words).")
-                        .inkText(.detail).foregroundStyle(InkTone.bad.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        if let again = account.selection(failed.account) { Button("Try again") { send(.press(again)) } }
-                        if let openPane { Button("Open pane", action: openPane) }
-                    }
-                }
-                if let receipt, receipt.outcome == .refused || receipt.outcome == .relayUpdated {
-                    Text(receipt.said).inkText(.caption)
-                        .foregroundStyle(receipt.outcome == .refused ? InkTone.bad.color : .secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let mine = lines.first(where: { $0.account.name == account.profile }) {
-                    AccountRow(account: mine.account, current: true, pick: mine.pick, spent: mine.spent,
-                               router: account.router, now: now, cached: cached,
-                               model: account.menu?.model, modelName: account.modelName)
-                    loginWarning(mine.account)
-                    if let why = account.why(reading?.facts, now: now) {
-                        Text(why.said).inkText(.caption).foregroundStyle(why.tone.color)
-                    }
-                } else {
-                    switch reading {
-                    case .failed(let why): Text(why).inkText(.detail)
-                    case .facts: Text("\(account.router) lists no account \(account.profile)").inkText(.detail)
-                    case nil: Text("Reading \(account.profile)…").inkText(.detail)
-                    }
-                }
-                if let model = account.menu?.reroutedTo {
-                    Text("Codex rerouted this turn to \(model).")
-                        .inkText(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let block = account.block {
-                    Text(block.said).inkText(.caption).foregroundStyle(InkTone.bad.color)
-                }
-                if let trouble = store.trouble(account.key) {
-                    Text("Not brought up to date: \(trouble)").inkText(.caption).foregroundStyle(InkTone.warn.color)
-                }
-                if account.menu != nil {
-                    if account.switching == nil, let same = account.selection(account.profile) {
-                        Button("Restart") { send(.press(same)) }
-                            .help("Ends \(account.agentName) and reopens this conversation here.")
-                    }
-                    let others = lines.filter { $0.account.name != account.profile }
-                    if !others.isEmpty {
-                        Divider()
-                        Text("Continue this conversation on").inkText(.caption)
-                    }
-                    ForEach(others, id: \.account.name) { line in
-                        AccountChoice(usable: line.usable, choose: {
-                            if let choice = account.selection(line.account.name, login: line.account.account) { send(.press(choice)) }
-                        }) {
-                            AccountRow(account: line.account, current: false, pick: line.pick, spent: line.spent,
-                                       router: account.router, now: now, cached: cached,
-                                       model: account.menu?.model, modelName: account.modelName, compact: true)
-                        }
-                        loginWarning(line.account)
-                    }
-                } else {
-                    Text("No conversation runs here to move.").inkText(.caption)
+        if sending || awaited {
+            working("Restarting…")
+        } else if let question {
+            ask(question)
+        } else if let status = account.switching, status.phase != .waiting {
+            working(status.phase == .ending ? "Ending \(account.agentName)…"
+                    : status.account == account.profile ? "Reopening…" : "Reopening on \(status.account)…")
+        } else {
+            if let status = account.switching { waiting(status) }
+            if let failed = account.failed {
+                InkNote(failed.said ?? "The move to \(failed.account) \(failed.phase.words).", .error)
+                    .fixedSize(horizontal: false, vertical: true)
+                InkInline {
+                    if let again = account.selection(failed.account) { Button("Try again") { send(.press(again)) } }
+                    if let openPane { Button("Open pane", action: openPane) }
                 }
             }
+            if let receipt, receipt.outcome == .refused || receipt.outcome == .relayUpdated {
+                Text(receipt.said).ink(.detail.tone(receipt.outcome == .refused ? .bad : nil))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let mine = lines.first(where: { $0.account.name == account.profile }) {
+                AccountRow(account: mine.account, current: true, pick: mine.pick, spent: mine.spent,
+                           router: account.router, now: now, cached: cached,
+                           model: account.menu?.model, modelName: account.modelName)
+                loginWarning(mine.account)
+                if let why = account.why(reading?.facts, now: now) {
+                    InkNote(why.said, why.tone == .bad ? .error : .warning)
+                }
+            } else {
+                switch reading {
+                case .failed(let why): Text(why).ink(.detail)
+                case .facts: Text("\(account.router) lists no account \(account.profile)").ink(.detail)
+                case nil: Text("Reading \(account.profile)…").ink(.detail)
+                }
+            }
+            if let model = account.menu?.reroutedTo {
+                Text("Codex rerouted this turn to \(model).").ink(.detail)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let block = account.block { InkNote(block.said, .error) }
+            if let trouble = store.trouble(account.key) { InkNote("Not brought up to date: \(trouble)", .warning) }
+            if account.menu != nil {
+                if account.switching == nil, let same = account.selection(account.profile) {
+                    Button("Restart") { send(.press(same)) }
+                        .help("Ends \(account.agentName) and reopens this conversation here.")
+                }
+                let others = lines.filter { $0.account.name != account.profile }
+                if !others.isEmpty {
+                    InkHairline()
+                    Text("Continue this conversation on").ink(.caption)
+                }
+                ForEach(others, id: \.account.name) { line in
+                    AccountChoice(usable: line.usable, choose: {
+                        if let choice = account.selection(line.account.name, login: line.account.account) { send(.press(choice)) }
+                    }) {
+                        AccountRow(account: line.account, current: false, pick: line.pick, spent: line.spent,
+                                   router: account.router, now: now, cached: cached,
+                                   model: account.menu?.model, modelName: account.modelName, compact: true)
+                    }
+                    loginWarning(line.account)
+                }
+            } else {
+                Text("No conversation runs here to move.").ink(.caption)
+            }
         }
-        .controlSize(.small)
     }
 
     private func working(_ words: String) -> some View {
-        HStack(spacing: .inkGap) {
-            ProgressView()
-            Text(words).inkText(.detail)
+        InkInline {
+            InkSpinner()
+            Text(words).ink(.detail)
         }
     }
 
     /// The card is the question until it is answered.
     @ViewBuilder private func ask(_ question: RestartQuestion) -> some View {
-        Text(question.title).inkText(.label, emphasized: true)
-        Text(question.answer.said).inkText(.detail).fixedSize(horizontal: false, vertical: true)
+        Text(question.title).ink(.label.weight(.semibold))
+        Text(question.answer.said).ink(.detail).fixedSize(horizontal: false, vertical: true)
         tasks(question.work)
         if let draft = question.answer.draft {
-            Text(verbatim: draft).font(.system(.caption, design: .monospaced))
+            Text(verbatim: draft).ink(.code)
                 .lineLimit(4).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
-        HStack {
+        InkInline {
             Button(RestartQuestion.nowLabel, role: .destructive) { send(question.now) }
             if let later = question.later { Button(RestartQuestion.laterLabel) { send(later) } }
             Button("Cancel", role: .cancel) { self.question = nil }
@@ -579,20 +560,20 @@ struct PaneAccountCard: View {
 
     /// A kept restart: what it waits for by name, and its two ways out.
     @ViewBuilder private func waiting(_ status: Restart.Status) -> some View {
-        Text(status.waitingWords(current: account.profile)).inkText(.label, emphasized: true)
+        Text(status.waitingWords(current: account.profile)).ink(.label.weight(.semibold))
         tasks(status.work ?? [])
-        HStack {
+        InkInline {
             if let now = account.selection(status.account) { Button(RestartQuestion.nowLabel) { send(.resumeNow(now)) } }
             Button("Cancel") { send(.cancel(status.ticket)) }
         }
-        Divider()
+        InkHairline()
     }
 
     @ViewBuilder private func tasks(_ work: [Restart.Work]) -> some View {
         if !work.isEmpty {
-            VStack(alignment: .leading, spacing: .inkTight) {
+            InkStack(.gap(.sm)) {
                 ForEach(Array(work.enumerated()), id: \.offset) { _, item in
-                    Text("• " + item.words).inkText(.caption).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text("• " + item.words).ink(.caption).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -615,16 +596,14 @@ struct PaneAccountCard: View {
 
     @ViewBuilder private func loginWarning(_ profile: AgentAccounts.Account) -> some View {
         if let others = profile.duplicates, !others.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: .inkGap) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(InkTone.warn.color)
-                Text("Signed into the same account as \(others.formatted()). To use another account here, sign in again.").inkText(.caption)
+            InkInline(align: .firstTextBaseline) {
+                InkNote("Signed into the same account as \(others.formatted()). To use another account here, sign in again.", .warning)
                     .fixedSize(horizontal: false, vertical: true)
                 if let line = ResumeLine.signIn(account.agent, profile: profile.name) {
                     Button("Sign In…") {
                         PaneAccountCards.shared.open = nil
                         signIn(line)
                     }
-                    .controlSize(.small)
                     .fixedSize()
                     .help("Use another account for \(profile.name) in a new pane")
                 }
@@ -640,20 +619,17 @@ private struct AccountChoice<Content: View>: View {
     let usable: Bool
     let choose: () -> Void
     @ViewBuilder let content: () -> Content
-    @State private var hovered = false
+    @Environment(\.inkLook) private var look
 
     var body: some View {
-        let rows = VStack(alignment: .leading, spacing: .inkGap) { content() }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.inkGap)
-            .background(usable && hovered ? Color.inkRowHover : .clear, in: RoundedRectangle(cornerRadius: .inkGap))
+        let style = InkStyle.choice
+        let rows = content()
+            .ink(usable ? style.hover(.fill(.hover)) : style)
             .contentShape(Rectangle())
             // The hover shape reaches past the text, which lines up with the rest of the card.
-            .padding(.horizontal, -.inkGap)
+            .padding(.horizontal, -look.theme.insets(style).leading)
         if usable {
-            Button(action: choose) { rows }
-                .buttonStyle(.plain)
-                .inkHover { hovered = $0 }
+            Button(action: choose) { rows }.buttonStyle(.plain)
         } else {
             rows
         }

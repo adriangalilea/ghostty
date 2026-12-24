@@ -125,10 +125,10 @@ struct PaneProblemsMark: View {
     @State private var selected: String?
     private let feedback = PaneRestartFeedback.shared
 
-    private var tone: Color {
-        if items.contains(where: { $0.writers == .both || $0.problem.kind == .twoLive }) { return .red }
-        if items.allSatisfy({ $0.writers != nil }) { return .secondary }
-        return .orange
+    private var pen: InkPen {
+        if items.contains(where: { $0.writers == .both || $0.problem.kind == .twoLive }) { return .tone(.bad) }
+        if items.allSatisfy({ $0.writers != nil }) { return .muted }
+        return .tone(.warn)
     }
 
     var body: some View {
@@ -136,7 +136,7 @@ struct PaneProblemsMark: View {
             Button { showing = true } label: {
                 let ends = items.compactMap(\.ended)
                 if ends.isEmpty {
-                    Image(systemName: "exclamationmark.triangle.fill").font(sizes.symbol).foregroundStyle(tone)
+                    Image(systemName: "exclamationmark.triangle.fill").font(sizes.symbol).ink(.ink(pen))
                 } else {
                     EndedMark(ends: ends, sizes: sizes)
                 }
@@ -147,16 +147,18 @@ struct PaneProblemsMark: View {
             // The card is the popover's whole body: one surface, one padding.
             .inkPopover(isPresented: $showing, attachment: .arrow()) {
                 let current = items.first(where: { $0.id == selected }) ?? first
-                VStack(alignment: .leading, spacing: 0) {
+                InkStack(.gap(.zero)) {
                     if items.count > 1 && (!grouped || selected != nil) {
-                        Picker("Problem", selection: Binding(get: { current.id }, set: { selected = $0.isEmpty ? nil : $0 })) {
-                            if grouped { Text("All affected panes").tag("") }
-                            ForEach(items) { item in Text(item.subject.title + " · " + item.problem.title).tag(item.id) }
-                        }
-                        .pickerStyle(.menu).padding(.horizontal, .inkBlock).padding(.vertical, .inkGap)
+                        InkSelect(
+                            "Problem", selection: Binding(get: { current.id }, set: { selected = $0.isEmpty ? nil : $0 }),
+                            options: (grouped ? [InkSelectOption("", "All affected panes")] : [])
+                                + items.map { InkSelectOption($0.id, $0.subject.title + " · " + $0.problem.title) }
+                        )
+                        .ink(.pane)
                     }
                     panel(current, folded: grouped && !items.contains { $0.id == selected }).id(current.id)
                 }
+                .vigilOffTree()
             }
             .onChange(of: showing) { _, open in
                 if !open {
@@ -201,10 +203,10 @@ struct PaneProblemsMark: View {
         }
         if showReceipt { return panel }
         return panel.content {
-            VStack(alignment: .leading, spacing: .inkGap) {
-                Text(item.problem.says).inkText(.body)
+            InkStack {
+                Text(item.problem.says).ink()
                 if !item.problem.canRestart || item.subject.selection == nil {
-                    ForEach(item.problem.fix, id: \.self) { Text($0).inkText(.detail) }
+                    ForEach(item.problem.fix, id: \.self) { Text($0).ink(.detail) }
                 }
             }
         }
@@ -300,7 +302,7 @@ struct PaneDots: View {
                 } else {
                     Image(systemName: dot == .parked ? "moon.zzz.fill" : "sunrise.fill")
                         .font(.system(size: size, weight: .semibold))
-                        .foregroundStyle(dot == .parked ? Color.indigo : Color.orange)
+                        .ink(.ink(.color(dot == .parked ? .indigo : .needsYou)))
                 }
             }
         }
@@ -312,13 +314,13 @@ struct PaneDots: View {
     static func look(_ dot: PaneDot) -> InkStateDotCluster.Dot? {
         switch dot {
         case .parked, .waking: nil
-        case .agent: .init(.turningArc, color: .yellow)
-        case .state(.working): .init(.turning, color: .yellow)
-        case .state(.blocked): .init(.pulsing, color: .orange)
-        case .state(.done): .init(.still, color: .teal)
-        case .state(.interrupting): .init(.still, color: .yellow)
-        case .state(.unknown): .init(.still, color: .gray)
-        case .state(.idle): .init(.still, color: .gray.opacity(0.6))
+        case .agent: .init(.turningArc, tint: AgentState.working.hue)
+        case .state(let state):
+            switch state {
+            case .working: .init(.turning, tint: state.hue)
+            case .blocked: .init(.pulsing, tint: state.hue)
+            case .done, .interrupting, .unknown, .idle: .init(.still, tint: state.hue)
+            }
         }
     }
 
@@ -337,6 +339,42 @@ struct PaneDots: View {
     }
 }
 
+/// One mark of a row: a symbol, and beside it how many or a word, in one ink,
+/// at its own width whatever the row has left. What it says in full is its
+/// tooltip and its spoken label. `press` makes it a button.
+struct PaneMark: View {
+    let symbol: String
+    var count: Int?
+    var word: String?
+    let pen: InkPen
+    let sizes: PaneMarkSizes
+    let said: String
+    /// What a press does, said after the rest in the tooltip.
+    var invites: String?
+    var press: (() -> Void)?
+
+    var body: some View {
+        if let press {
+            Button(action: press) { mark }.buttonStyle(.plain)
+        } else {
+            mark
+        }
+    }
+
+    private var mark: some View {
+        HStack(spacing: 1) {
+            Image(systemName: symbol).font(sizes.symbol)
+            if let count { Text("\(count)").font(sizes.count) }
+            if let word { Text(word).font(sizes.word.monospacedDigit()).lineLimit(1) }
+        }
+        .ink(.ink(pen))
+        .fixedSize()
+        .help([said, press == nil ? nil : invites].compactMap(\.self).joined(separator: "\n"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(said)
+    }
+}
+
 /// The shells its agent runs in the background: their count, then gears
 /// that turn while they run (`PaneGlance.Background.jobs`). Several
 /// backgrounds: a folded row's panes, summed. Nothing while there is none.
@@ -349,10 +387,10 @@ struct GearsMark: View {
     var body: some View {
         if count > 0 {
             HStack(spacing: 1) {
-                Text("\(count)").font(sizes.count).foregroundStyle(.yellow)
+                Text("\(count)").font(sizes.count).ink(.ink(.color(AgentState.working.hue)))
                 // swift-utils' `InkTurningGears`: each gear on its own axis,
                 // in the render server, still when out of sight.
-                InkTurningGears(size: sizes.gears, color: .yellow, period: 3)
+                InkTurningGears(size: sizes.gears, tint: AgentState.working.hue, period: 3)
             }
             // Its own width, whatever the row has left: squeezed, the count
             // was the first thing clipped.
@@ -380,17 +418,8 @@ struct EndedMark: View {
 
     var body: some View {
         if !ends.isEmpty {
-            HStack(spacing: 1) {
-                Image(systemName: "xmark.octagon.fill").font(sizes.symbol)
-                Text(ends.count == 1 ? ends[0].how : "\(ends.count) ended")
-                    .font(sizes.word.monospacedDigit())
-                    .lineLimit(1)
-            }
-            .foregroundStyle(.red)
-            .fixedSize()
-            .help(said)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(said)
+            PaneMark(symbol: "xmark.octagon.fill", word: ends.count == 1 ? ends[0].how : "\(ends.count) ended",
+                     pen: .tone(.bad), sizes: sizes, said: said)
         }
     }
 
@@ -417,26 +446,10 @@ struct MessagesMark: View {
 
     var body: some View {
         if unread > 0 {
-            let mark = HStack(spacing: 1) {
-                Image(systemName: "envelope.fill").font(sizes.symbol)
-                Text("\(unread)").font(sizes.count)
-            }
-            .foregroundStyle(.blue)
-            .fixedSize()
-            .help(said)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(said)
-            if let press {
-                Button(action: press) { mark }.buttonStyle(.plain)
-            } else {
-                mark
-            }
+            PaneMark(symbol: "envelope.fill", count: unread, pen: .color(.unreadPosts), sizes: sizes,
+                     said: unread == 1 ? "1 unread post for you" : "\(unread) unread posts for you",
+                     invites: "Press to open its chat.", press: press)
         }
-    }
-
-    private var said: String {
-        (unread == 1 ? "1 unread post for you" : "\(unread) unread posts for you")
-            + (press == nil ? "" : "\nPress to open its chat.")
     }
 }
 
@@ -454,21 +467,9 @@ struct WaitingMark: View {
 
     var body: some View {
         if !messages.isEmpty {
-            let said = messages.count == 1 ? "1 thing waits for your answer" : "\(messages.count) things wait for your answer"
-            let mark = HStack(spacing: 1) {
-                Image(systemName: "eye.fill").font(sizes.symbol)
-                Text("\(messages.count)").font(sizes.count)
-            }
-            .foregroundStyle(.orange)
-            .fixedSize()
-            .help(said + (press == nil ? "" : "\nPress to answer it."))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(said)
-            if let press {
-                Button(action: press) { mark }.buttonStyle(.plain)
-            } else {
-                mark
-            }
+            PaneMark(symbol: "eye.fill", count: messages.count, pen: .color(.needsYou), sizes: sizes,
+                     said: messages.count == 1 ? "1 thing waits for your answer" : "\(messages.count) things wait for your answer",
+                     invites: "Press to answer it.", press: press)
         }
     }
 }
@@ -490,28 +491,16 @@ struct WatchMark: View {
     var body: some View {
         if !watches.isEmpty {
             let shown = broken.isEmpty ? watches.count : broken.count
-            let mark = HStack(spacing: 1) {
-                Image(systemName: "binoculars.fill").font(sizes.symbol)
-                if shown > 1 || !broken.isEmpty { Text("\(shown)").font(sizes.count) }
-            }
-            .foregroundStyle(broken.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(InkTone.warn.color))
-            .fixedSize()
-            .help(said)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(said)
-            if let press {
-                Button(action: press) { mark }.buttonStyle(.plain)
-            } else {
-                mark
-            }
+            PaneMark(symbol: "binoculars.fill", count: shown > 1 || !broken.isEmpty ? shown : nil,
+                     pen: broken.isEmpty ? .muted : .tone(.warn), sizes: sizes, said: said,
+                     invites: "Press to see its watches.", press: press)
         }
     }
 
     private var said: String {
-        let lines = watches.flatMap { w in
+        watches.flatMap { w in
             ["\(w.isBroken ? "Broken: " : "")\(w.command.joined(separator: " ")) (\(w.state.words))"] + w.broken.map { "  \($0.words)" }
-        }
-        return (lines + (press == nil ? [] : ["Press to see its watches."])).joined(separator: "\n")
+        }.joined(separator: "\n")
     }
 }
 
@@ -525,7 +514,7 @@ struct AntennaMark: View {
         if !what.isEmpty {
             Image(systemName: "antenna.radiowaves.left.and.right")
                 .font(sizes.symbol)
-                .foregroundStyle(.yellow)
+                .ink(.ink(.color(AgentState.working.hue)))
                 .help(what.joined(separator: "\n"))
                 .accessibilityLabel("Left running: \(what.joined(separator: ", "))")
         }

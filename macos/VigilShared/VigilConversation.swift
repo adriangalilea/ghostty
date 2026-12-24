@@ -489,12 +489,11 @@ struct ConversationPreview: View {
     var body: some View {
         let saved = conversation.flatMap { Self.words.object(forKey: "\(scope)/\($0)" as NSString) as String? }
         let text = saved ?? glance ?? String(screen().trimmingCharacters(in: .whitespacesAndNewlines).suffix(1500))
-        VStack(alignment: .leading, spacing: 8) {
-            if !text.isEmpty { Text(verbatim: text).lineLimit(16).textSelection(.enabled) }
-            if let waiting { Text(waiting).font(.footnote).foregroundStyle(.secondary) }
-            else if text.isEmpty { Text("Opening conversation…").font(.footnote).foregroundStyle(.secondary) }
+        InkStack(.pane) {
+            if !text.isEmpty { Text(verbatim: text).ink(.body.untrimmed()).lineLimit(16).textSelection(.enabled) }
+            if let waiting { Text(waiting).ink(.detail) }
+            else if text.isEmpty { Text("Opening conversation…").ink(.detail) }
         }
-        .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
 }
@@ -526,26 +525,25 @@ struct ConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let parking, parking.parkedConversationTicket != nil {
-                HStack {
+                InkInline(.group) {
                     Label(parking.phase == .parked ? "Parked" : "Waking",
                           systemImage: parking.phase == .parked ? "moon" : "sunrise")
-                        .font(.headline)
+                        .ink(.heading)
                     if parking.phase == .parked {
-                        Text("Writing a message wakes this agent.").font(.subheadline)
+                        Text("Writing a message wakes this agent.").ink(.detail)
                     }
                     Spacer(minLength: 0)
                     #if os(macOS)
                     Button(action: showTerminal) { Label("Terminal", systemImage: "terminal") }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.tool)
                         .focusable(false)
                     #endif
                 }
-                .inkGroup(padding: .inkGap)
                 .accessibilityElement(children: .contain)
             }
             content
         }
-        .background(ground.ignoresSafeArea())
+        .inkTheme { [ground] in $0.background = .ground(ground) }
         .environment(\.showTerminal, showTerminal)
     }
 
@@ -554,7 +552,7 @@ struct ConversationView: View {
             if conversation.opened && (!conversation.entries.isEmpty || !conversation.earlier) {
                 screen
             } else {
-                VStack {
+                VStack(spacing: 0) {
                     preview.status(conversation.waiting)
                     if conversation.more { EarlierRow(conversation: conversation, scrolling: false) }
                 }
@@ -593,20 +591,18 @@ struct ConversationView: View {
             // the scroll offset on a first open and drew a stretch of
             // nothing, blank until reopened (2026-10-27: scrolled to 4980 of
             // a 5763 pt list, no row there).
-            VStack(alignment: .leading, spacing: 12) {
+            InkStack(.gap(.md)) {
                 if conversation.more { EarlierRow(conversation: conversation, scrolling: readingEarlier) }
                 ForEach(conversation.visible) { entry in
                     EntryRow(entry: entry, conversation: conversation)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { framed(entry.id, $0) }
                 }
                 if conversation.requestUnplaced {
-                    VStack(alignment: .leading, spacing: 8) {
+                    InkStack(.step) {
                         Label("It asks you something", systemImage: AgentState.blocked.symbol)
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(AgentState.blocked.tint)
+                            .ink(.body.weight(.semibold).ink(.color(.needsYou)))
                         AnswerBar(conversation: conversation)
                     }
-                    .padding(10)
-                    .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 // What you sent while it worked: in its queue until taken.
                 if !conversation.queued.isEmpty { QueuedRows(conversation: conversation) }
@@ -619,11 +615,9 @@ struct ConversationView: View {
                 // What it writes now, off its screen: the reply row it becomes
                 // once the transcript has it.
                 if let writing = conversation.live?.writing {
-                    VStack(alignment: .leading, spacing: 4) {
-                        MarkdownView(writing).markdownStyle(MarkdownStyle(textStyle: .callout))
-                            .opacity(0.6)
-                        Label("Writing…", systemImage: "ellipsis")
-                            .font(.caption2).foregroundStyle(.secondary)
+                    InkStack(.gap(.sm)) {
+                        MarkdownView(writing).markdownStyle(.body.ink(.muted))
+                        Label("Writing…", systemImage: "ellipsis").ink(.caption)
                             .symbolEffect(.variableColor.iterative, options: .repeating)
                     }
                     .transition(.opacity)
@@ -633,8 +627,7 @@ struct ConversationView: View {
                     .id(Self.bottom)
             }
             .scrollTargetLayout()
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .ink(.pane)
         }
         .scrollDismissesKeyboard(.interactively)
         .onScrollPhaseChange { _, phase in
@@ -664,11 +657,8 @@ struct ConversationView: View {
         }
         .overlay(alignment: .bottom) {
             if let missing = conversation.focusMissing {
-                Label(missing, systemImage: "questionmark.circle")
-                    .font(.footnote)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))
-                    .padding(.bottom, 8)
+                InkInline(.float) { Label(missing, systemImage: "questionmark.circle").ink(.label) }
+                    .ink(.pad(.bottom, .sm))
                     .onTapGesture { conversation.missingSeen() }
             }
         }
@@ -681,16 +671,13 @@ struct ConversationView: View {
         }
         .overlay(alignment: .top) {
             if let why = conversation.waiting {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.arrow.triangle.2.circlepath").foregroundStyle(Color.orange)
-                    Text("Not updating: \(why)").font(.footnote).lineLimit(2)
-                    Spacer(minLength: 4)
+                InkInline(.float) {
+                    Image(systemName: "exclamationmark.arrow.triangle.2.circlepath").ink(.ink(.tone(.warn)))
+                    Text("Not updating: \(why)").ink(.label).lineLimit(2)
+                    Spacer(minLength: 0)
                     Button("Terminal", action: showTerminal).buttonStyle(.ink)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))
-                .padding(.horizontal, 10)
-                .padding(.top, 4)
+                .ink(.pad(.sm))
             }
         }
     }
@@ -753,25 +740,20 @@ private struct EarlierRow: View {
     @ObservedObject var conversation: Conversation
     let scrolling: Bool
     var body: some View {
-        HStack {
-            Spacer()
+        Group {
             if let error = conversation.pageError {
                 Button { conversation.loadEarlier() } label: {
                     Label("Earlier messages not read: \(error). Try again", systemImage: "arrow.clockwise")
-                        .font(.footnote)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
             } else {
                 // When it is on screen, never merely built: in a stack that
                 // is not lazy, onAppear fires at once and would ask every page.
                 Button("Earlier messages") { conversation.loadEarlier() }
-                    .font(.footnote).buttonStyle(.plain)
                     .onScrollVisibilityChange { shown in if shown && scrolling { conversation.loadEarlier() } }
             }
-            Spacer()
         }
-        .padding(.vertical, 6)
+        .buttonStyle(.tool)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -786,12 +768,11 @@ private struct EntryRow: View {
         case .prompt(let prompt):
             PromptRow(prompt: prompt, at: entry.at)
         case .reply(let clip):
-            MarkdownView(clip.text).markdownStyle(MarkdownStyle(textStyle: .callout))
+            MarkdownView(clip.text).markdownStyle(.body)
         case .thinking(let clip):
             if !clip.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Folded(title: "Thinking", systemImage: "ellipsis.bubble") {
-                    Text(clip.text).font(.footnote).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(clip.text).ink(.detail.wide())
                 }
             }
         case .tool(let call):
@@ -804,30 +785,40 @@ private struct EntryRow: View {
                 if pending == .waiting { AnswerBar(conversation: conversation) }
                 // A command running in the foreground: Ctrl+B, as at its terminal.
                 if pending == .running, case .shell(_, _, false) = call.call {
-                    HStack {
-                        if let note = conversation.keyNote, conversation.pressing == nil {
-                            Text(note).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                        Button {
-                            conversation.press(.background)
-                        } label: {
-                            if conversation.pressing == .background {
-                                ProgressView().controlSize(.small)
-                            } else {
-                                Label("Run in background", systemImage: "arrow.down.right.square")
-                            }
-                        }
-                        .buttonStyle(.ink)
-                        .disabled(conversation.pressing != nil)
-                    }
+                    KeyRow(conversation: conversation, key: .background, words: "Run in background",
+                           symbol: "arrow.down.right.square",
+                           note: conversation.pressing == nil ? conversation.keyNote : nil)
                 }
             }
         case .event(let event):
             EventRow(event: event, at: entry.at)
         case .opaque:
             Label("Not shown here: \(entry.native)", systemImage: "questionmark.square.dashed")
-                .font(.caption).foregroundStyle(.tertiary)
+                .ink(.detail.ink(.faint))
+        }
+    }
+}
+
+/// One of the agent's keys as a button at a row's end, with what came of
+/// pressing it beside it.
+private struct KeyRow: View {
+    @ObservedObject var conversation: Conversation
+    let key: PaneKey
+    let words: String
+    let symbol: String
+    let note: String?
+
+    var body: some View {
+        InkInline {
+            if let note { Text(note).ink(.detail).lineLimit(2) }
+            Spacer(minLength: 0)
+            Button {
+                conversation.press(key)
+            } label: {
+                if conversation.pressing == key { InkSpinner() } else { Label(words, systemImage: symbol) }
+            }
+            .buttonStyle(.ink)
+            .disabled(conversation.pressing != nil)
         }
     }
 }
@@ -840,27 +831,13 @@ private struct QueuedRows: View {
     @ObservedObject var conversation: Conversation
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
+        InkStack(align: .trailing) {
             ForEach(Array(conversation.queued.enumerated()), id: \.offset) { _, queued in
                 PromptRow(prompt: .init(text: Clip(text: queued.text), origin: .queued), at: queued.at, stage: .queued)
             }
-            HStack(spacing: 10) {
-                if let note = conversation.keyNote {
-                    Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
-                Spacer(minLength: 0)
-                Button {
-                    conversation.press(.sendNow)
-                } label: {
-                    if conversation.pressing == .sendNow {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label(conversation.queued.count == 1 ? "Send now" : "Send all now", systemImage: "paperplane")
-                    }
-                }
-                .buttonStyle(.ink)
-                .disabled(conversation.pressing != nil)
-            }
+            KeyRow(conversation: conversation, key: .sendNow,
+                   words: conversation.queued.count == 1 ? "Send now" : "Send all now",
+                   symbol: "paperplane", note: conversation.keyNote)
         }
     }
 }
@@ -874,6 +851,7 @@ private struct PromptRow: View {
     /// or typed into the pane and not yet seen anywhere.
     var stage: Stage = .sent
     @State private var whole = false
+    @Environment(\.inkLook) private var look
 
     enum Stage { case sent, queued, sending }
 
@@ -891,14 +869,10 @@ private struct PromptRow: View {
     }
 
     var body: some View {
-        HStack {
-            Spacer(minLength: 44)
-            VStack(alignment: .trailing, spacing: 4) {
-                if let origin {
-                    Text(origin).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-                }
+        InkStack(.gap(.xs), align: .trailing) {
+            InkStack(stage == .sent ? .mine.fill(.raised) : .mine.ink(.muted), align: .trailing) {
+                if let origin { Text(origin).ink(.caption.weight(.medium)) }
                 Text(prompt.text.text)
-                    .font(.callout)
                     .lineLimit(whole ? nil : 12)
                     .textSelection(.enabled)
                     .onTapGesture { whole.toggle() }
@@ -906,25 +880,20 @@ private struct PromptRow: View {
                     Text([prompt.images > 0 ? "\(prompt.images) image\(prompt.images == 1 ? "" : "s") not shown" : nil,
                           prompt.text.dropped > 0 ? "\(prompt.text.dropped) characters more" : nil]
                         .compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .ink(.caption)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-                switch stage {
-                case .sent: shape.fill(.primary.opacity(0.09))
-                case .queued, .sending:
-                    shape.strokeBorder(.primary.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            // Dashed until the agent has it.
+            .overlay {
+                if stage != .sent {
+                    RoundedRectangle(cornerRadius: look.theme.points(InkRadius.lg), style: .continuous)
+                        .strokeBorder(.ink(.faint), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 }
             }
-            .opacity(stage == .sent ? 1 : 0.7)
-            .overlay(alignment: .bottomTrailing) {
-                Text(caption).font(.caption2).foregroundStyle(.secondary).monospacedDigit().offset(y: 16)
-            }
+            Text(caption).ink(.caption.face(.figures))
         }
-        .padding(.bottom, 16)
+        .padding(.leading, look.theme.points(.xl))
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     /// Where it stands and when: "11:33", "Queued · 11:33", "Sending…".
@@ -967,7 +936,7 @@ private struct Composer: View {
     }
 
     private var history: some View {
-        Menu {
+        InkToolMenu("Sent messages", symbol: "clock.arrow.circlepath") {
             ForEach(Array(conversation.sent.prefix(20).enumerated()), id: \.offset) { index, message in
                 Button {
                     if recalled == nil { draft = text }
@@ -978,27 +947,21 @@ private struct Composer: View {
                     Text(message.split(separator: "\n").first.map(String.init) ?? message)
                 }
             }
-        } label: {
-            Image(systemName: "clock.arrow.circlepath").font(.system(size: 20))
         }
         .disabled(conversation.sent.isEmpty)
-        .accessibilityLabel("Sent messages")
     }
 
     var body: some View {
         let refusal = conversation.replyRefusal
         let sending = conversation.reply.map { $0.failed == nil } ?? false
-        VStack(alignment: .leading, spacing: 6) {
-            if let failed = conversation.reply?.failed {
-                Label("Not sent: \(failed)", systemImage: "exclamationmark.triangle")
-                    .font(.footnote).foregroundStyle(Color.orange)
-            }
+        InkStack(.pad(.edge).gap(.sm)) {
+            if let failed = conversation.reply?.failed { InkNote("Not sent: \(failed)", .warning) }
             // A dialog stands in its terminal that no request here names (a
             // chooser, a consent): it is answered there, on the person's press.
             if refusal != nil, conversation.live?.request == nil {
-                HStack(spacing: 8) {
+                InkInline {
                     Label("A dialog waits in its terminal", systemImage: AgentState.blocked.symbol)
-                        .font(.footnote.weight(.medium)).foregroundStyle(AgentState.blocked.tint)
+                        .ink(.label.ink(.color(.needsYou)))
                     Spacer(minLength: 0)
                     Button { showTerminal() } label: { Label("Show the terminal", systemImage: "terminal") }
                         .buttonStyle(.ink)
@@ -1007,7 +970,7 @@ private struct Composer: View {
             // Typing: what was sent, one step at a time, and the keyboard
             // put away. A row of the box itself, never a layer over it.
             if keyboardUp && focused {
-                HStack(spacing: 18) {
+                InkInline {
                     Button { recall(1) } label: { Image(systemName: "chevron.up") }
                         .disabled((recalled ?? -1) + 1 >= conversation.sent.count)
                         .accessibilityLabel("Older sent message")
@@ -1015,42 +978,33 @@ private struct Composer: View {
                         .disabled(recalled == nil)
                         .accessibilityLabel("Newer sent message")
                     if let recalled {
-                        Text("Sent \(recalled + 1) of \(conversation.sent.count)")
-                            .font(.caption).foregroundStyle(.secondary)
+                        Text("Sent \(recalled + 1) of \(conversation.sent.count)").ink(.detail.face(.figures))
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                     Button { focused = false } label: { Image(systemName: "keyboard.chevron.compact.down") }
                         .accessibilityLabel("Hide the keyboard")
                 }
-                .font(.system(size: 17, weight: .medium))
-                .padding(.horizontal, 4)
+                .buttonStyle(.tool)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                history.padding(.bottom, 9)
-                TextField(conversation.replyHint, text: $text, axis: .vertical)
-                    .lineLimit(1...6)
+            InkInline(.gap(.sm), align: .bottom) {
+                history
+                InkTextArea(text: $text, prompt: conversation.replyHint, lines: 1...6)
                     .focused($focused)
                     .disabled(refusal != nil)
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     #if os(macOS)
                     // Return sends, as a message app's box does (⌥Return is a new line).
                     .onSubmit { if !sending, refusal == nil { submit() } }
                     #endif
-                Button(action: submit) {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 32))
-                }
-                .tint(Color.accentColor)
-                .disabled(refusal != nil || sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("Send")
+                Button(action: submit) { Image(systemName: "arrow.up") }
+                    .buttonStyle(.prominent)
+                    .disabled(refusal != nil || sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Send")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
         // Down, the box's ground reaches under the home indicator; up, it
         // ends on the keyboard.
         .background(.bar, ignoresSafeAreaEdges: keyboardUp ? [] : .bottom)
+        .overlay(alignment: .top) { InkHairline() }
         // A failed reply comes back here to be sent again.
         .onChange(of: conversation.reply?.failed) { _, failed in
             if failed != nil, text.isEmpty, let back = conversation.reply?.text { text = back }
@@ -1090,18 +1044,16 @@ private struct Folded<Content: View>: View {
     @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        InkStack(.gap(.sm)) {
             Button {
-                withAnimation(.snappy(duration: 0.2)) { open.toggle() }
+                withAnimation(.inkSettle) { open.toggle() }
             } label: {
-                HStack(spacing: 6) {
+                InkInline(.gap(.xs).ink(.muted).hover(.ink(.strong))) {
                     Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
+                        .ink(.size(.xs).weight(.semibold))
                         .rotationEffect(.degrees(open ? 90 : 0))
-                    Label(title, systemImage: systemImage)
+                    Label(title, systemImage: systemImage).ink(.size(.sm))
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1121,41 +1073,36 @@ private struct ToolRow<Answers: View>: View {
     let options: Bool
     /// The way to answer the request standing on this call, if one does.
     @ViewBuilder let answers: () -> Answers
+    @InkMetrics private var metrics
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: glyph).font(.footnote).foregroundStyle(.secondary).frame(width: 18, height: 20)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(2).truncationMode(.middle)
+        InkStack(.step) {
+            InkInline(align: .firstTextBaseline) {
+                Image(systemName: glyph).ink(.size(.sm).ink(.muted)).frame(width: metrics.font * 1.5)
+                InkStack(.gap(.xs)) {
+                    Text(title).ink(.body.weight(.semibold)).lineLimit(2).truncationMode(.middle)
                     if let subtitle {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        Text(subtitle).ink(.detail).lineLimit(1).truncationMode(.middle)
                     }
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: 0)
                 if call.task != nil, call.result?.status == .ok {
-                    TaskMark(task: task).frame(minHeight: 20)
+                    TaskMark(task: task)
                 } else {
-                    StatusMark(result: call.result, pending: pending).frame(minHeight: 20)
+                    StatusMark(result: call.result, pending: pending)
                 }
             }
             ToolBody(call: call, options: options)
             answers()
             if let output = call.result?.output, !output.text.isEmpty, !call.isRead {
                 Folded(title: "Output · \(output.text.lineCount) line\(output.text.lineCount == 1 ? "" : "s")", systemImage: "text.alignleft") {
-                    Well {
-                        VStack(alignment: .leading, spacing: 4) {
-                            if output.dropped > 0 {
-                                Text("\(output.dropped) characters before").font(.caption2).foregroundStyle(.tertiary)
-                            }
-                            Text(output.text).font(.caption.monospaced()).textSelection(.enabled)
-                        }
+                    InkStack(.output) {
+                        if output.dropped > 0 { Text("\(output.dropped) characters before").ink(.caption) }
+                        Text(output.text).textSelection(.enabled)
                     }
                 }
             }
         }
-        .padding(10)
-        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var glyph: String {
@@ -1257,24 +1204,50 @@ private struct StatusMark: View {
     let pending: Conversation.Pending?
 
     var body: some View {
-        Group {
-            switch (result?.status, pending) {
-            case (.ok?, _): Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Done")
-            case (.failed?, _): Label("Failed", systemImage: "xmark").foregroundStyle(Color.orange)
-            case (.rejected?, _): Label("Refused", systemImage: "xmark.circle").foregroundStyle(.secondary)
-            case (.interrupted?, _): Label("Interrupted", systemImage: "stop").foregroundStyle(.secondary)
-            case (nil, .waiting?): Label("Waiting for you", systemImage: AgentState.blocked.symbol).foregroundStyle(AgentState.blocked.tint)
-            case (nil, .running?):
-                HStack(spacing: 4) {
-                    ProgressView().controlSize(.mini)
-                    Text("Running")
-                }
-                .foregroundStyle(.secondary)
-            case (nil, .unfinished?), (nil, nil): Text("Unfinished").foregroundStyle(.tertiary)
-            }
+        switch (result?.status, pending) {
+        case (.ok?, _): Mark(symbol: "checkmark", said: "Done")
+        case (.failed?, _): Mark("Failed", symbol: "xmark", pen: .tone(.warn))
+        case (.rejected?, _): Mark("Refused", symbol: "xmark.circle")
+        case (.interrupted?, _): Mark("Interrupted", symbol: "stop")
+        case (nil, .waiting?): Mark("Waiting for you", symbol: AgentState.blocked.symbol, pen: .color(.needsYou))
+        case (nil, .running?): RunningMark()
+        case (nil, .unfinished?), (nil, nil): Mark("Unfinished", pen: .faint)
         }
-        .font(.caption.weight(.medium))
-        .labelStyle(.titleAndIcon)
+    }
+}
+
+/// How something ended, in a word or a symbol at its row's end.
+private struct Mark: View {
+    var words: String?
+    var symbol: String?
+    /// What a symbol alone says to VoiceOver.
+    var said: String?
+    var pen: InkPen
+
+    init(_ words: String? = nil, symbol: String? = nil, said: String? = nil, pen: InkPen = .muted) {
+        self.words = words
+        self.symbol = symbol
+        self.said = said
+        self.pen = pen
+    }
+
+    var body: some View {
+        InkInline(.label.ink(pen).gap(.xs)) {
+            if let symbol { Image(systemName: symbol).accessibilityLabel(said ?? words ?? "") }
+            if let words { Text(words) }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct RunningMark: View {
+    var body: some View {
+        InkInline(.label.ink(.muted).gap(.xs)) {
+            InkSpinner()
+            Text("Running")
+        }
+        .fixedSize()
     }
 }
 
@@ -1285,23 +1258,14 @@ private struct TaskMark: View {
     let task: AgentTask?
 
     var body: some View {
-        Group {
-            switch task?.state {
-            case .running?:
-                HStack(spacing: 4) {
-                    ProgressView().controlSize(.mini)
-                    Text("Running")
-                }
-                .foregroundStyle(.secondary)
-            case .completed?: Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Done")
-            case .failed?: Label(task?.exitCode.map { "Failed (exit \($0))" } ?? "Failed", systemImage: "xmark").foregroundStyle(Color.orange)
-            case .killed?, .stopped?: Label("Stopped", systemImage: "stop").foregroundStyle(.secondary)
-            case .ended?: Text("Ended").foregroundStyle(.secondary)
-            case nil: Text("Started").foregroundStyle(.tertiary)
-            }
+        switch task?.state {
+        case .running?: RunningMark()
+        case .completed?: Mark(symbol: "checkmark", said: "Done")
+        case .failed?: Mark(task?.exitCode.map { "Failed (exit \($0))" } ?? "Failed", symbol: "xmark", pen: .tone(.warn))
+        case .killed?, .stopped?: Mark("Stopped", symbol: "stop")
+        case .ended?: Mark("Ended")
+        case nil: Mark("Started", pen: .faint)
         }
-        .font(.caption.weight(.medium))
-        .labelStyle(.titleAndIcon)
     }
 }
 
@@ -1309,33 +1273,32 @@ private struct TaskMark: View {
 private struct ToolBody: View {
     let call: ToolCall
     let options: Bool
+    @InkMetrics private var metrics
 
     var body: some View {
         switch call.call {
         case .shell(let command, _, _):
             Expandable(lines: 6) { lines in
-                Well {
-                    SyntaxText(command, format: .shell, font: .system(.footnote, design: .monospaced))
-                        .lineLimit(lines)
-                }
+                SyntaxText(command, format: .shell, font: .system(size: metrics.text(.sm), design: .monospaced))
+                    .lineLimit(lines)
+                    .ink(.output)
             }
         case .patch(let path, let hunks, _, _):
             PatchView(path: path, hunks: hunks)
         case .read, .search, .fetch, .webSearch:
             EmptyView()
         case .question(let questions):
-            VStack(alignment: .leading, spacing: 10) {
+            InkStack {
                 ForEach(Array(questions.enumerated()), id: \.offset) { _, question in
                     QuestionView(question: question, answer: call.result?.answers?[question.question], options: options)
                 }
             }
         case .plan(let plan):
             Expandable(lines: 10) { lines in
-                MarkdownView(plan.text).markdownStyle(
-                    lines.map { MarkdownStyle(textStyle: .footnote).preview(lines: $0) } ?? MarkdownStyle(textStyle: .footnote))
+                MarkdownView(plan.text).markdownStyle(.body.size(.sm), lines: lines)
             }
         case .todos(let todos):
-            VStack(alignment: .leading, spacing: 4) {
+            InkStack(.gap(.sm)) {
                 ForEach(Array(todos.enumerated()), id: \.offset) { _, todo in
                     TodoLine(todo: todo)
                 }
@@ -1343,10 +1306,10 @@ private struct ToolBody: View {
         case .agent:
             EmptyView()
         case .generic(let fields):
-            VStack(alignment: .leading, spacing: 3) {
+            InkStack(.gap(.sm)) {
                 ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
                     Text("\(Text(field.name).foregroundStyle(.secondary))  \(field.value)")
-                        .font(.caption.monospaced())
+                        .ink(.code)
                         .lineLimit(3)
                 }
             }
@@ -1362,19 +1325,7 @@ private struct Expandable<Content: View>: View {
     var body: some View {
         content(whole ? nil : lines)
             .contentShape(Rectangle())
-            .onTapGesture { withAnimation(.snappy(duration: 0.2)) { whole.toggle() } }
-    }
-}
-
-/// Terminal text as the pane shows it: in a well a shade off the row.
-private struct Well<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-    var body: some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .onTapGesture { withAnimation(.inkSettle) { whole.toggle() } }
     }
 }
 
@@ -1415,21 +1366,18 @@ private struct QuestionView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let header = question.header {
-                Text(header.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            Text(question.question).font(.subheadline)
-            if options { VStack(alignment: .leading, spacing: 4) {
+        InkStack(.gap(.sm)) {
+            if let header = question.header { Text(header).ink(.detail.weight(.semibold)) }
+            Text(question.question).ink(.body)
+            if options {
                 ForEach(question.options, id: \.self) { option in
                     let chosen = picked.contains(option)
                     Label(option, systemImage: chosen ? "checkmark.circle.fill" : (question.multiple ? "square" : "circle"))
-                        .font(.footnote)
-                        .foregroundStyle(chosen ? .primary : .secondary)
+                        .ink(chosen ? .detail.ink(.strong) : .detail)
                 }
-            } }
+            }
             if let answer, !picked.allSatisfy(question.options.contains) {
-                Label(answer, systemImage: "text.bubble").font(.footnote)
+                Label(answer, systemImage: "text.bubble").ink(.detail.ink(.strong))
             }
         }
     }
@@ -1441,12 +1389,11 @@ private struct TodoLine: View {
         let done = todo.status == "completed"
         let doing = todo.status == "in_progress"
         Label {
-            Text(todo.text).strikethrough(done).foregroundStyle(done ? .secondary : .primary)
+            Text(todo.text).strikethrough(done).ink(done ? .detail : .detail.ink(.strong))
         } icon: {
             Image(systemName: done ? "checkmark.circle.fill" : doing ? "circle.lefthalf.filled" : "circle")
-                .foregroundStyle(doing ? AgentState.working.tint : .secondary)
+                .ink(.size(.sm).ink(doing ? .color(AgentState.working.hue) : .muted))
         }
-        .font(.footnote)
     }
 }
 
@@ -1467,20 +1414,18 @@ private struct AnswerBar: View {
     var body: some View {
         switch conversation.offer?.offer {
         case .reading?, nil:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Reading the request…").font(.footnote).foregroundStyle(.secondary)
+            InkInline(.gap(.xs)) {
+                InkSpinner()
+                Text("Reading the request…").ink(.detail)
             }
         case .ask(let standing)?:
             VigilAsk(
                 standing: standing, answer: { press in try await conversation.answer(press) },
                 pressedByPerson: conversation.pressedByPerson)
         case .terminal?:
-            HStack {
-                Spacer(minLength: 0)
-                Button { showTerminal() } label: { Label("Answer in the terminal", systemImage: "terminal") }
-                    .buttonStyle(.ink)
-            }
+            Button { showTerminal() } label: { Label("Answer in the terminal", systemImage: "terminal") }
+                .buttonStyle(.ink)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 }
@@ -1490,6 +1435,7 @@ private struct AnswerBar: View {
 private struct EventRow: View {
     let event: FeedEntry.Event
     var at: Double?
+    @Environment(\.inkLook) private var look
 
     /// "11:33": when it happened, a clock on the person's day.
     private var time: String? { at.map { Date(timeIntervalSince1970: $0).formatted(date: .omitted, time: .shortened) } }
@@ -1500,34 +1446,26 @@ private struct EventRow: View {
             Divided(text: ["Context compacted", trigger, Self.tokens(before, after)].compactMap { $0 }.joined(separator: " · "))
         case .summary(let clip):
             Folded(title: "What it kept after compacting", systemImage: "archivebox") {
-                MarkdownView(clip.text).markdownStyle(.footnote)
+                MarkdownView(clip.text).markdownStyle(.detail)
             }
         case .interrupted:
-            Label("Interrupted", systemImage: "stop.circle").font(.footnote).foregroundStyle(.secondary)
+            Label("Interrupted", systemImage: "stop.circle").ink(.detail)
         case .command(let name, let arguments):
-            HStack {
-                Spacer(minLength: 44)
-                Text([name.hasPrefix("/") ? name : "/" + name, arguments].compactMap { $0 }.joined(separator: " "))
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(.primary.opacity(0.06), in: Capsule())
-            }
+            Text([name.hasPrefix("/") ? name : "/" + name, arguments].compactMap { $0 }.joined(separator: " "))
+                .ink(.chip.face(.code).ink(.muted).radius(.md))
+                .padding(.leading, look.theme.points(.xl))
+                .frame(maxWidth: .infinity, alignment: .trailing)
         case .notice(let clip):
-            Text(clip.text).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(8)
+            Text(clip.text).ink(.code.ink(.muted)).lineLimit(8)
         case .failure(let clip):
-            Label { Text(clip.text) } icon: { Image(systemName: "exclamationmark.triangle") }
-                .font(.footnote)
-                .foregroundStyle(Color.orange)
+            InkNote(clip.text, .warning)
         case .turnEnded(let milliseconds):
             Divided(text: ["Turn took \(Duration.milliseconds(milliseconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .narrow)))",
                            time.map { "ended \($0)" }].compactMap { $0 }.joined(separator: " · "))
         case .taskEnded(let task):
             // A background task's end, as the agent heard it: its line,
             // never its markup.
-            BackgroundLine(task: task, now: .now)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            BackgroundLine(task: task, now: .now).ink(.step)
         }
     }
 
@@ -1543,10 +1481,10 @@ private struct EventRow: View {
 private struct Divided: View {
     let text: String
     var body: some View {
-        HStack(spacing: 8) {
-            Rectangle().fill(.primary.opacity(0.12)).frame(height: 0.5)
-            Text(text).font(.caption2).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
-            Rectangle().fill(.primary.opacity(0.12)).frame(height: 0.5)
+        InkInline {
+            InkHairline()
+            Text(text).ink(.caption).lineLimit(1).fixedSize()
+            InkHairline()
         }
     }
 }
@@ -1563,24 +1501,17 @@ private struct BackgroundSection: View {
     var body: some View {
         let running = tasks.filter(\.state.running)
         let ended = tasks.filter { !$0.state.running }
-        VStack(alignment: .leading, spacing: 7) {
-            Text("Background").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        InkStack(.step) {
+            Text("Background").ink(.detail.weight(.semibold))
             TimelineView(.periodic(from: .now, by: 1)) { clock in
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(running) { task in BackgroundLine(task: task, now: clock.date) }
-                }
+                InkStack { ForEach(running) { task in BackgroundLine(task: task, now: clock.date) } }
             }
             if !ended.isEmpty {
                 Folded(title: Self.summary(ended), systemImage: "checkmark.circle") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(ended) { task in BackgroundLine(task: task, now: .now) }
-                    }
+                    InkStack { ForEach(ended) { task in BackgroundLine(task: task, now: .now) } }
                 }
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     /// "3 ended · 1 failed": how many, and how many failed (an end nobody
@@ -1596,24 +1527,23 @@ private struct BackgroundSection: View {
 private struct BackgroundLine: View {
     let task: AgentTask
     let now: Date
+    @InkMetrics private var metrics
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
+        InkInline(align: .firstTextBaseline) {
             Image(systemName: Self.glyph(task.kind))
-                .font(.caption)
-                .foregroundStyle(task.state.running ? AnyShapeStyle(AgentState.working.tint) : AnyShapeStyle(.secondary))
-                .frame(width: 16)
+                .ink(.size(.sm).ink(task.state.running ? .color(AgentState.working.hue) : .muted))
+                .frame(width: metrics.font * 1.5)
                 .accessibilityLabel(Self.kind(task.kind))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(task.title).font(.footnote).lineLimit(1).truncationMode(.middle)
+            InkStack(.gap(.xs)) {
+                Text(task.title).ink(.label).lineLimit(1).truncationMode(.middle)
                 // What it does now, in Claude's own words ("Waiting on …").
                 if let label = task.label {
-                    Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    Text(label).ink(.caption).lineLimit(1).truncationMode(.tail)
                 }
             }
-            Spacer(minLength: 6)
-            Text(status).font(.caption.monospacedDigit())
-                .foregroundStyle(task.state == .failed ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+            Spacer(minLength: 0)
+            Text(status).ink(.detail.face(.figures).ink(task.state == .failed ? .tone(.warn) : .muted))
                 .lineLimit(1)
                 .layoutPriority(1)
         }
@@ -1682,18 +1612,17 @@ private struct LiveRow: View {
             let seen = shown == .idle && (live.state == .done || live.state == .blocked && live.flavor == .ask)
             let state = seen ? AgentState.idle : live.state
             let flavor = seen ? nil : live.flavor
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
+            InkStack(.gap(.sm)) {
+                InkInline(.gap(.sm)) {
                     Image(systemName: state.symbol)
-                        .foregroundStyle(state.tint)
+                        .ink(.ink(.color(state.tint)))
                         .symbolEffect(.pulse, isActive: state == .working)
-                    Text(state.words(flavor)).font(.footnote.weight(.medium))
-                    Spacer(minLength: 6)
+                    Text(state.words(flavor)).ink(.label)
+                    Spacer(minLength: 0)
                     if let context = live.context { ContextMeter(percent: context) }
                 }
                 if let status = live.status { StatusLine(status: status) }
             }
-            .padding(.top, 4)
         } else {
             Color.clear.frame(height: 1)
         }
@@ -1708,20 +1637,18 @@ private struct StatusLine: View {
 
     var body: some View {
         let words = [status.model, status.effort].compactMap { $0 }.joined(separator: " · ")
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        InkStack(.gap(.sm)) {
+            InkInline(.detail.gap(.xs)) {
                 if !words.isEmpty { Text(words) }
                 if let account = status.account {
                     if !words.isEmpty { Text("·") }
-                    Text(account).fontWeight(.medium)
+                    Text(account).ink(.weight(.medium))
                 }
             }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
             .lineLimit(1)
             if !status.limits.isEmpty {
                 TimelineView(.periodic(from: .now, by: 60)) { clock in
-                    HStack(spacing: 14) {
+                    InkInline(.gap(.md)) {
                         ForEach(status.limits, id: \.name) { limit in
                             LimitMeter(limit: limit, now: clock.date)
                         }
@@ -1737,20 +1664,13 @@ private struct LimitMeter: View {
     let now: Date
 
     var body: some View {
-        let fill = Double(min(max(limit.used, 0), 100)) / 100
         let left = limit.resets.map { Self.left(until: Date(timeIntervalSince1970: $0), from: now) }
-        HStack(spacing: 5) {
-            Text(limit.name).foregroundStyle(.secondary)
-            Capsule().fill(.primary.opacity(0.12))
-                .frame(width: 36, height: 4)
-                .overlay(alignment: .leading) {
-                    Capsule().fill(limit.used >= 80 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
-                        .frame(width: 36 * fill, height: 4)
-                }
-            Text("\(limit.used)%").monospacedDigit().foregroundStyle(.secondary)
-            if let left { Text("↻\(left)").monospacedDigit().foregroundStyle(.tertiary) }
+        InkInline(.caption.face(.figures).ink(.muted).gap(.xs)) {
+            Text(limit.name)
+            Meter(percent: limit.used, care: 80)
+            Text("\(limit.used)%")
+            if let left { Text("↻\(left)").ink(.ink(.faint)) }
         }
-        .font(.caption)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(limit.name) window \(limit.used)% used" + (left.map { ", resets in \($0)" } ?? ""))
     }
@@ -1770,17 +1690,26 @@ private struct LimitMeter: View {
 struct ContextMeter: View {
     let percent: Int
     var body: some View {
-        let fill = Double(min(max(percent, 0), 100)) / 100
-        HStack(spacing: 6) {
-            Capsule().fill(.primary.opacity(0.12))
-                .frame(width: 56, height: 4)
-                .overlay(alignment: .leading) {
-                    Capsule().fill(percent >= 70 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary)).frame(width: 56 * fill, height: 4)
-                }
-            Text("\(percent)%").font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+        InkInline(.gap(.xs)) {
+            Meter(percent: percent, care: 70)
+            Text("\(percent)%").ink(.detail.face(.figures))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Context \(percent)% full")
+    }
+}
+
+/// How much of something is used, in amber from `care` on.
+private struct Meter: View {
+    let percent: Int
+    let care: Int
+    @InkMetrics private var metrics
+
+    var body: some View {
+        ProgressView(value: Double(min(max(percent, 0), 100)) / 100)
+            .progressViewStyle(.ink)
+            .tint((percent >= care ? InkTone.warn : .neutral).color)
+            .frame(width: metrics.height * 1.5)
     }
 }
 

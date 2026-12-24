@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Ink
 import SwiftUI
 import VigilWire
 
@@ -149,7 +150,7 @@ enum VigilWatchesPanel {
             return
         }
         let window = NSWindow(contentViewController: NSHostingController(
-            rootView: VigilWatchesWindow().frame(minWidth: 420, minHeight: 360)))
+            rootView: VigilWatchesWindow().frame(minWidth: 420, minHeight: 360).vigilLook()))
         window.title = "Watches"
         window.setContentSize(NSSize(width: 820, height: 680))
         window.isReleasedWhenClosed = false
@@ -184,7 +185,7 @@ private struct VigilWatchesWindow: View {
     @ObservedObject private var store = VigilWatchStore.shared
 
     var body: some View {
-        VigilWatches(boards: store.boards, host: store.host).padding()
+        VigilWatches(boards: store.boards, host: store.host).ink(.pad(.edge))
     }
 }
 
@@ -194,6 +195,6 @@ private struct VigilWatchesAside: View {
     @ObservedObject private var store = VigilWatchStore.shared
 
     var body: some View {
-        VigilPaneWatches(boards: store.boards, root: root, pane: pane, host: store.host).padding(8)
+        VigilPaneWatches(boards: store.boards, root: root, pane: pane, host: store.host).ink(.pad(.sm))
     }
 }

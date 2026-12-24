@@ -23,6 +23,7 @@ struct VigilSidebarView: View {
     /// ending, a conflict, who looks, a pin) is sized from the
     /// row's text, by the one rule the phone's rows use (`PaneMarkSizes`).
     private var marks: PaneMarkSizes { PaneMarkSizes(text: 11 * scale) }
+    @Environment(\.inkLook) private var look
     @State private var hovered: String?
     /// The row whose fold control (its thread line open, its count folded)
     /// is under the pointer. While one is, no row wears the hover: a press
@@ -131,11 +132,8 @@ struct VigilSidebarView: View {
                 InkTab("Messages", VigilSidebarModel.Section.messages.rawValue, symbol: "envelope", count: unread > 0 ? unread : nil),
             ]
         )
-        .controlSize(.small)
         .accessibilityLabel("Sidebar section")
-        .padding(.horizontal, 8)
-        .padding(.top, 6)
-        .padding(.bottom, 2)
+        .ink(.pad(.horizontal, .sm).pad(.vertical, .xs))
     }
 
     var body: some View {
@@ -145,7 +143,7 @@ struct VigilSidebarView: View {
                 VigilSidebarChats(model: model)
                     .frame(maxHeight: .infinity, alignment: .top)
             } else {
-                workspaces
+                VStack(spacing: 0) { workspaces }.vigilTree(scale: scale)
             }
             footer
         }
@@ -329,18 +327,12 @@ struct VigilSidebarView: View {
         return "\(tab.id)#\(pane)"
     }
 
-    /// The keycap itself: attention-orange so it reads with the dots.
+    /// The keycap itself: in the hue of what waits on you, so it reads with
+    /// the dots.
     @ViewBuilder
     private func followKeycap(_ id: String, _ inputs: WorkspaceInputs) -> some View {
         if inputs.keycap == id {
-            Text("⌘⇧J")
-                .font(.system(size: 8 * scale, weight: .semibold, design: .monospaced))
-                .foregroundColor(.orange)
-                .padding(.horizontal, 3)
-                .padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 3).fill(Color.orange.opacity(0.14)))
-                .overlay(RoundedRectangle(cornerRadius: 3)
-                    .strokeBorder(Color.orange.opacity(0.45), lineWidth: 1))
+            Text("⌘⇧J").ink(.keycap)
                 .help("⌘⇧J (or click) lands here\(inputs.more > 0 ? "; \(inputs.more) more waiting" : "").")
         }
     }
@@ -352,16 +344,13 @@ struct VigilSidebarView: View {
     /// quick terminal in) / window (the key window shapeshifts to any
     /// unseen ask). Summon carries its hush sub-toggle.
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
+        InkStack(.pane) {
+            InkStack(.gap(.sm)) {
+                InkInline(.gap(.xs)) {
                     Image(systemName: followMode == .summon
                           ? "bolt.horizontal.circle" : "arrow.right.circle")
-                        .font(.system(size: 9))
-                        .foregroundColor(followMode == .off ? .secondary : .orange)
-                    Text("When something needs you")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(followMode == .off ? .secondary : .primary)
+                        .ink(.size(.xs).ink(followMode == .off ? .muted : .color(.needsYou)))
+                    Text("When something needs you").ink(.label.ink(followMode == .off ? .muted : .strong))
                 }
                 InkTabs($followModeRaw, [
                     InkTab("Do nothing", VigilFollowMode.off.rawValue),
@@ -376,70 +365,47 @@ struct VigilSidebarView: View {
             }
             .help("Do nothing: it waits in the queue (the orange keycap, the badge, ⌘⇧J). Summon it: a permission prompt or a question mid-turn brings the floating terminal in on that pane; answering moves to the next. Jump to it: this window switches to anything waiting that you haven't seen.")
             ForEach(model.moveHistories) { history in
-                HStack {
+                InkInline {
                     Button("Show preserved history for " + history.workspace) { VigilWorkspaces.shared.inspectMoveHistory(history) }
                         .help("Show the preserved files in Finder. An interrupted transfer can contain a partial transcript.")
                     Button("Dismiss") { VigilWorkspaces.shared.dismissMoveHistory(history) }
                         .help("Dismiss this notice. The saved files remain on disk.")
                 }
+                .buttonStyle(.ink)
             }
             ForEach(model.moveWarnings, id: \.self) { warning in
-                Label(warning, systemImage: "exclamationmark.triangle")
-                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                InkNote(warning, .warning).fixedSize(horizontal: false, vertical: true)
             }
             VigilAsksRow()
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 1)
-        }
+        .overlay(alignment: .top) { InkHairline() }
     }
 
     // MARK: Burial tray (sticky bottom: killed, still undoable)
 
     private var burialTray: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-                Image(systemName: "trash")
-                    .font(.system(size: 8 * scale))
-                    .foregroundColor(.secondary)
-                Text("recently closed")
-                    .font(.system(size: 9 * scale, weight: .medium))
-                    .foregroundColor(.secondary)
-                Spacer()
-            }
-            .padding(.horizontal, 5)
+            sectionLabel("recently closed", symbol: "trash")
             ForEach(model.burials) { burial in
                 burialRow(burial)
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 1)
-        }
+        .ink(.pad(.sm).wide())
+        .overlay(alignment: .top) { InkHairline() }
         .onReceive(burialCountdown) { _ in model.refreshBurials() }
     }
 
     private func burialRow(_ burial: VigilWorkspaces.SidebarBurial) -> some View {
         let id = "burial-\(burial.id)"
         return HStack(spacing: 4) {
-            Text(face(burial.emoji))
-                .font(.system(size: 12 * scale))
+            Text(face(burial.emoji)).ink(.size(.md))
                 .frame(width: Grid.icon)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(burial.label)
-                    .font(.system(size: 11 * scale))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
+            InkStack(.gap(.xs)) {
+                Text(burial.label).ink(.detail).lineLimit(1)
                 // Where it goes back to, and on which Mac it waits.
                 if burial.from != nil || burial.mac != nil {
                     Text([burial.from, burial.mac.map { "on \($0)" }].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 9 * scale))
-                        .foregroundColor(.secondary.opacity(0.7))
+                        .ink(.caption)
                         .lineLimit(1)
                 }
             }
@@ -468,22 +434,17 @@ struct VigilSidebarView: View {
                         catch { VigilWorkspaces.shared.reportIncompleteMove(burial.name, String(describing: error)) }
                     }
                 }
+                .buttonStyle(.ink)
             }
             // A close begun has no grace left to count: it is closing.
             Text(burial.conflict ? "ownership conflict" : burial.closing ? "closing" : burial.waiting ? "recovered" : "\(burial.remaining)s")
-                .font(.system(size: 9 * scale))
-                .monospacedDigit()
-                .foregroundColor(.secondary)
+                .ink(.caption.face(.figures))
             Button {
                 VigilWorkspaces.shared.endBurial(burial)
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 7 * scale, weight: .bold))
-                    .foregroundColor(.secondary)
-                    .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
+                Image(systemName: "xmark").ink(.size(.xs))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.tool)
             .disabled(burial.conflict)
             .help("Let it die now (skips the remaining grace).")
         }
@@ -517,24 +478,20 @@ struct VigilSidebarView: View {
             HStack(spacing: Grid.gap) {
                 // A laptop is a Mac with a battery, as its own power says.
                 Image(systemName: host.machine?.snapshot?.power.battery == nil ? "desktopcomputer" : "laptopcomputer")
+                    .ink(.size(.sm).weight(.semibold).ink(.muted))
                     .frame(width: Self.macIcon)
-                Text(host.name).lineLimit(1)
-                    .foregroundStyle(here ? .primary : .secondary)
+                Text(host.name).ink(.label.weight(.semibold).ink(here ? .strong : .muted)).lineLimit(1)
                 if here {
-                    Text("This Mac")
-                        .font(.system(size: 9.5 * scale, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                    Text("This Mac").ink(.caption.weight(.semibold).ink(.color(.accentColor)))
                         .lineLimit(1)
                         .fixedSize()
                 }
-                if collapsed { ThreadFoldedCount(count: mac.rows.count, size: 9 * scale) }
+                if collapsed { ThreadFoldedCount(count: mac.rows.count) }
                 Spacer(minLength: Grid.gap)
                 // How it stands, apart from its name: at the row's far
                 // end, smaller and plain, where a row's marks sit.
                 if let standing = host.standing {
-                    Text(standing)
-                        .font(.system(size: 9.5 * scale).monospacedDigit())
-                        .foregroundStyle(.tertiary)
+                    Text(standing).ink(.caption.face(.figures))
                         .lineLimit(1)
                         .layoutPriority(-1)
                 }
@@ -546,12 +503,9 @@ struct VigilSidebarView: View {
                 // reading that stopped or does not read.
                 if let machine = host.machine?.snapshot {
                     MachineState.PowerMark(machine.power)
-                        .inkControlMetrics(InkControlMetrics(font: 11 * scale, height: 22 * scale, inset: 0))
                         .opacity(host.standing == nil ? 1 : 0.55)
                 }
             }
-            .font(.system(size: 11 * scale, weight: .semibold))
-            .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 22 * scale)
             // Under the pointer as every row is; drawn past its text on both
@@ -594,10 +548,10 @@ struct VigilSidebarView: View {
                 set: { shown in if !shown, machineDetails == mac.fold { machineDetails = nil } }),
             arrowEdge: .trailing
         ) {
-            if let machine = host.machine { VigilMachineDetails(machine) }
+            if let machine = host.machine { VigilMachineDetails(machine).vigilOffTree() }
         }
         if let url = host.renewalURL {
-            Link("Open in Authz Devices", destination: url).font(.caption)
+            Link("Open in Authz Devices", destination: url).ink(.size(.sm))
         }
         }
         .padding(.top, 6)
@@ -660,7 +614,7 @@ struct VigilSidebarView: View {
     @ViewBuilder private func moveLabel(_ title: String, symbol: String, leaves: Bool) -> some View {
         if leaves {
             Label {
-                Text(title).foregroundStyle(.orange)
+                Text(title).foregroundStyle(Color.needsYou)
             } icon: {
                 Image(nsImage: Self.orange(symbol))
             }
@@ -712,7 +666,7 @@ struct VigilSidebarView: View {
             .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))!
         let image = NSImage(size: symbol.size, flipped: false) { rect in
             symbol.draw(in: rect)
-            NSColor.systemOrange.set()
+            NSColor(Color.needsYou).set()
             rect.fill(using: .sourceAtop)
             return true
         }
@@ -723,7 +677,7 @@ struct VigilSidebarView: View {
 
     /// A folded row's count, the button that opens it.
     private func unfold(_ id: String, _ count: Int, _ open: @escaping () -> Void) -> some View {
-        ThreadFolded(count: count, size: 9 * scale, hovering: foldHover(id), open: open)
+        ThreadFolded(count: count, hovering: foldHover(id), open: open)
     }
 
     /// An open row's children with its thread line.
@@ -861,21 +815,10 @@ struct VigilSidebarView: View {
         // Every row's fill sits the same distance inside the block's
         // border, on all four sides.
         .padding(Grid.inset)
-        .background(ZStack {
-            // The spotlight: the ACTIVE session's whole block lifts off
-            // the list (wash + border), cool accent against the warm
-            // state tints, so "where am I" is answered by the tree shape,
-            // not one row.
-            if model.isFront(row) {
-                RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.06))
-            }
-        })
-        .overlay {
-            if model.isFront(row) {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1)
-            }
-        }
+        // The spotlight: the ACTIVE session's whole block lifts off the list
+        // (wash + border), cool accent against the warm state tints, so
+        // "where am I" is answered by the tree shape, not one row.
+        .background { if model.isFront(row) { Color.clear.ink(.frontBlock) } }
     }
 
     // MARK: Rows
@@ -887,8 +830,7 @@ struct VigilSidebarView: View {
                 emoji: row.emoji,
                 title: row.label,
                 scale: scale,
-                font: .system(size: 12 * scale, weight: .semibold),
-                color: .primary,
+                style: .workspaceName,
                 onRename: { label in
                     let manager = VigilWorkspaces.shared
                     guard let session = manager.workspaces[id] else { return }
@@ -900,7 +842,7 @@ struct VigilSidebarView: View {
                     manager.rename(name: id, label: session.label, emoji: emoji)
                 },
                 fallback: {
-                    Text("·").font(.system(size: 13 * scale))
+                    Text("·").ink(.size(.lg))
                 }
             )
             .opacity(row.stateTag == "windowed" ? 1 : 0.85)
@@ -988,8 +930,7 @@ struct VigilSidebarView: View {
                  * ParkedFade.of(row.tabs.flatMap(\.panes).map(\.parking), hovered: rowHovered(id)))
         .overlay {
             if model.dropTarget == id {
-                RoundedRectangle(cornerRadius: 4)
-                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                Color.clear.ink(.dropTarget)
             }
         }
         .overlay(alignment: .leading) { hintChip(id, depth: 0) }
@@ -1012,8 +953,7 @@ struct VigilSidebarView: View {
                 emoji: tab.emoji,
                 title: tab.title,
                 scale: scale,
-                font: .system(size: 11 * scale, weight: tab.captured ? .regular : .medium),
-                color: tab.captured ? .secondary : .primary,
+                style: tab.captured ? .detail : .label,
                 // Named in place only on its own Mac, by its id; another
                 // Mac's tab is renamed from its menu, a command to its home.
                 onRename: VigilRemote.split(session) == nil ? { label in
@@ -1026,8 +966,7 @@ struct VigilSidebarView: View {
                 } : nil
             ) {
                 Image(systemName: tab.captured ? "rectangle.on.rectangle" : "rectangle.inset.filled.on.rectangle")
-                    .font(.system(size: 9 * scale))
-                    .foregroundColor(tab.captured ? .secondary : .primary.opacity(0.8))
+                    .ink(.size(.xs).ink(tab.captured ? .muted : .strong))
             }
             if collapsed, tab.panes.count == 1, let pane = tab.panes.first {
                 accountLabel(pane, home: .init(row: session), row: tab.id)
@@ -1096,8 +1035,7 @@ struct VigilSidebarView: View {
             * ParkedFade.of(tab.panes.map(\.parking), hovered: rowHovered(tab.id)))
         .overlay {
             if let anchor = tab.anchor, model.dropTarget == "tab-\(anchor)" {
-                RoundedRectangle(cornerRadius: 4)
-                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                Color.clear.ink(.dropTarget)
             }
         }
         .overlay(alignment: .leading) { hintChip(tab.id, depth: 1) }
@@ -1125,18 +1063,15 @@ struct VigilSidebarView: View {
                     VigilMemberCard.show(pane)
                 } label: {
                     HStack(spacing: 4 * scale) {
-                        Image(systemName: "arrow.turn.down.right").font(.system(size: 8 * scale, weight: .semibold))
+                        Image(systemName: "arrow.turn.down.right").ink(.size(.xs).weight(.semibold).ink(.muted))
                             .frame(width: VigilNameCell<EmptyView>.face * scale)
-                        Text(sub.title).font(.system(size: 11 * scale)).lineLimit(1)
-                        if let caption = sub.caption {
-                            Text(caption).font(.system(size: 9 * scale)).foregroundStyle(.tertiary).lineLimit(1)
-                        }
+                        Text(sub.title).ink(.detail).lineLimit(1)
+                        if let caption = sub.caption { Text(caption).ink(.caption).lineLimit(1) }
                         Spacer(minLength: 0)
                         // Its own dot, drawn as every agent's is; the pane's
                         // row above no longer repeats it (`PaneDot`).
                         PaneDots(dots: [.agent], sizes: marks)
                     }
-                    .foregroundStyle(.secondary)
                     .frame(height: 18 * scale)
                     .padding(rowInsets(level: level + sub.depth))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1172,13 +1107,12 @@ struct VigilSidebarView: View {
             // The name cell's own columns (`VigilNameCell`): its mark sits
             // in the face's column, its word where a pane's name starts.
             HStack(spacing: 4 * scale) {
-                Image(systemName: kind.symbol).font(.system(size: 9 * scale, weight: .semibold))
+                Image(systemName: kind.symbol).ink(.size(.xs).weight(.semibold).ink(.muted))
                     .frame(width: VigilNameCell<EmptyView>.face * scale)
-                Text(kind.word).font(.system(size: 11 * scale)).lineLimit(1).truncationMode(.middle)
+                Text(kind.word).ink(.detail).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                Image(systemName: "sidebar.right").font(.system(size: 9 * scale)).foregroundStyle(.tertiary)
+                Image(systemName: "sidebar.right").ink(.size(.xs).ink(.faint))
             }
-            .foregroundStyle(.secondary)
             .frame(height: 20 * scale)
             .padding(rowInsets(level: level))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1224,8 +1158,7 @@ struct VigilSidebarView: View {
                 emoji: pane.emoji,
                 title: pane.title,
                 scale: scale,
-                font: .system(size: 11 * scale),
-                color: .primary.opacity(0.85),
+                style: .paneName,
                 onRename: pane.paneId.map { id in
                     { label in
                         VigilWorkspaces.shared.namePane(id, label: label, emoji: VigilWorkspaces.shared.customIdentity(id)?.emoji)
@@ -1246,9 +1179,7 @@ struct VigilSidebarView: View {
                 if case .agent(let agent) = PaneFace.of(emoji: nil, program: pane.parking?.harness ?? pane.program), PaneAgentMark.knows(agent) {
                     PaneAgentMark(agent: agent, size: 11 * scale, tint: pane.member?.tint)
                 } else {
-                    Image(systemName: pane.isDock ? "sidebar.right" : "terminal")
-                        .font(.system(size: 8 * scale))
-                        .foregroundColor(Color.secondary.opacity(0.8))
+                    Image(systemName: pane.isDock ? "sidebar.right" : "terminal").ink(.size(.xs).ink(.subtle))
                 }
             }
             forkMark(pane, title: inputs.panes[pane.id]?.parentTitle)
@@ -1397,8 +1328,7 @@ struct VigilSidebarView: View {
         // thread's head names the row.
         .overlay {
             if inputs.panes[pane.id]?.asides.contains(.messages) == true {
-                RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1)
-                    .allowsHitTesting(false)
+                Color.clear.ink(.openBeside).allowsHitTesting(false)
             }
         }
     }
@@ -1413,9 +1343,7 @@ struct VigilSidebarView: View {
     @ViewBuilder
     private func forkMark(_ pane: VigilWorkspaces.SidebarPane, title: String?) -> some View {
         if let parent = pane.forkedFrom {
-            Image(systemName: "arrow.branch")
-                .font(.system(size: 8 * scale, weight: .semibold))
-                .foregroundStyle(.secondary.opacity(0.8))
+            Image(systemName: "arrow.branch").ink(.size(.xs).weight(.semibold).ink(.subtle))
                 .help(title.map { "A fork of \($0)" }
                     ?? "A fork of a conversation no pane holds now (\(parent.prefix(8)))")
         }
@@ -1428,21 +1356,19 @@ struct VigilSidebarView: View {
         // Another agent sits where one the person named sat: said, in
         // place of this one wearing that name.
         if let before = pane.member?.before {
-            Text("\(before) was here").font(.system(size: 9 * scale)).foregroundStyle(.secondary)
-                .lineLimit(1)
+            Text("\(before) was here").ink(.caption).lineLimit(1)
                 .help("\(pane.title) is here now. \(before) was here before, and keeps that name. Name this agent from its menu.")
         }
         // The more names the person gave it, each reaching it by `@`.
         if let also = pane.member?.also, !also.isEmpty {
             let names = also.map { "@" + Identity.fold($0) }
-            Text(names.joined(separator: " ")).font(.system(size: 9 * scale, design: .monospaced)).foregroundStyle(.secondary)
+            Text(names.joined(separator: " ")).ink(.caption.face(.code))
                 .lineLimit(1).help("Also reached as " + names.joined(separator: ", "))
         }
         accountLabel(pane, home: home, row: row)
         if let named {
             InkMiddleTruncate(named, tail: 6)
-                .font(.system(size: 9 * scale))
-                .foregroundStyle(.secondary.opacity(0.7))
+                .ink(.caption.untrimmed())
                 .layoutPriority(-1)
                 .help(pane.identifiers.map { "\($0.label): \($0.value)" }.joined(separator: "\n"))
         }
@@ -1467,9 +1393,8 @@ struct VigilSidebarView: View {
                                 openPane: { PaneAccountCards.shared.open = nil; visitPane(pane) },
                                 signIn: { VigilWorkspaces.shared.signInBeside(home, pane: there, command: $0, in: model.hostController) })
             }
-            .font(.system(size: 9 * scale))
         } else if let status = PaneSwitchLabel.shows(pane.resume) {
-            PaneSwitchLabel(status: status).font(.system(size: 9 * scale))
+            PaneSwitchLabel(status: status)
         }
     }
 
@@ -1550,15 +1475,11 @@ struct VigilSidebarView: View {
         if model.hintMode, let label = model.hintLabels[id],
            label.hasPrefix(model.hintBuffer) {
             HStack(spacing: 0) {
-                Text(model.hintBuffer)
-                    .foregroundColor(.black.opacity(0.45))
+                // What is typed already steps back.
+                Text(model.hintBuffer).opacity(look.theme.dim)
                 Text(label.dropFirst(model.hintBuffer.count))
-                    .foregroundColor(.black)
             }
-            .font(.system(size: 11 * scale, weight: .bold, design: .monospaced))
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 3).fill(Color.yellow))
+            .ink(.jumpHint(look.theme.highlight))
             .padding(.leading, rowInsets(level: depth).leading)
             .allowsHitTesting(false)
         }
@@ -1621,7 +1542,7 @@ struct VigilSidebarView: View {
 
     /// The one pin mark, on a pinned workspace's, tab's or pane's row.
     private func pinMark(_ help: String) -> some View {
-        mark("pin.fill", .primary.opacity(0.75), help)
+        PaneMark(symbol: "pin.fill", pen: .strong, sizes: marks, said: help)
     }
 
     /// Pin or Unpin in a row's menu, sent to the row's home.
@@ -1692,27 +1613,21 @@ struct VigilSidebarView: View {
         let pinned = pinnedRows
         if !pinned.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                Label("Pinned", systemImage: "pin.fill")
-                    .font(.system(size: 9 * scale, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, tree.edge)
-                    .padding(.bottom, 2)
+                sectionLabel("Pinned", symbol: "pin.fill")
                 ForEach(pinned) { row in
                     let hoverId = Self.hostHover + row.id
                     Button { model.clicked(row.hit) } label: {
                         HStack(spacing: Grid.gap) {
-                            Text(face(row.emoji)).font(.system(size: 11 * scale)).frame(width: Grid.icon)
-                            Text(row.title).font(.system(size: 11 * scale)).lineLimit(1).truncationMode(.middle)
-                            if let mac = row.mac {
-                                Text(mac).font(.system(size: 9 * scale)).foregroundStyle(.secondary).lineLimit(1)
-                            }
+                            Text(face(row.emoji)).ink(.size(.sm)).frame(width: Grid.icon)
+                            Text(row.title).ink(.paneName).lineLimit(1).truncationMode(.middle)
+                            if let mac = row.mac { Text(mac).ink(.caption).lineLimit(1) }
                             Spacer(minLength: 4)
                             PaneDots(dots: row.dots, sizes: marks)
                         }
                         .frame(height: 22 * scale)
                         .padding(.horizontal, tree.edge)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(hovered == hoverId ? 0.08 : 0)))
+                        .background(rowBackground(id: hoverId, hovered: hovered == hoverId))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1725,11 +1640,16 @@ struct VigilSidebarView: View {
                     .help(row.mac.map { "\(row.title) on \($0)" } ?? row.title)
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.top, 6)
-            .padding(.bottom, 4)
-            Divider().opacity(0.4)
+            .ink(.pad(.sm))
+            InkHairline()
         }
+    }
+
+    /// What a list set apart from the tree is, over its rows.
+    private func sectionLabel(_ words: String, symbol: String) -> some View {
+        Label(words, systemImage: symbol).ink(.caption.weight(.semibold))
+            .padding(.horizontal, tree.edge)
+            .padding(.vertical, Grid.gap)
     }
 
     /// A move of the row's workspace being decided or done, its destination's
@@ -1737,10 +1657,7 @@ struct VigilSidebarView: View {
     @ViewBuilder
     private func movingMark(_ moving: String?) -> some View {
         if let moving {
-            Image(systemName: Self.moveSymbol).font(marks.symbol)
-                .foregroundStyle(.orange)
-                .help(moving)
-                .accessibilityLabel(moving)
+            PaneMark(symbol: Self.moveSymbol, pen: .color(.needsYou), sizes: marks, said: moving)
         }
     }
 
@@ -1750,13 +1667,10 @@ struct VigilSidebarView: View {
     @ViewBuilder
     private func arrivedMark(_ arrivals: [Registry.Arrival]) -> some View {
         if let first = arrivals.first {
-            HStack(spacing: 1) {
-                Image(systemName: "arrow.down.to.line").font(marks.symbol)
-                Text(first.mac).font(marks.word).lineLimit(1)
-            }
-            .foregroundStyle(.secondary)
-            .help("Moved from \(first.mac), \(Self.endTime.string(from: Date(timeIntervalSince1970: first.at))). "
-                + (arrivals.count == 1 ? "Not opened here yet: opening it starts it." : "\(arrivals.count) panes not opened here yet: opening one starts it."))
+            PaneMark(
+                symbol: "arrow.down.to.line", word: first.mac, pen: .muted, sizes: marks,
+                said: "Moved from \(first.mac), \(Self.endTime.string(from: Date(timeIntervalSince1970: first.at))). "
+                    + (arrivals.count == 1 ? "Not opened here yet: opening it starts it." : "\(arrivals.count) panes not opened here yet: opening one starts it."))
         }
     }
 
@@ -1819,65 +1733,23 @@ struct VigilSidebarView: View {
     @ViewBuilder
     private func lookerGlyphs(_ lookers: [Viewer]) -> some View {
         ForEach(Array(Set(lookers)).sorted { $0.rawValue < $1.rawValue }, id: \.self) { viewer in
-            mark(viewer == .phone ? "iphone" : "laptopcomputer", .cyan, "Open on \(viewer.words) right now")
+            PaneMark(symbol: viewer == .phone ? "iphone" : "laptopcomputer", pen: .color(.looker), sizes: marks,
+                     said: "Open on \(viewer.words) right now")
         }
     }
 
-    private func mark(_ symbol: String, _ color: Color, _ help: String) -> some View {
-        Image(systemName: symbol)
-            .font(marks.symbol)
-            .foregroundStyle(color)
-            .help(help)
-    }
-
-    /// A row's place in the DERIVED active chain: `leaf` = where keystrokes
-    /// land right now (or a collapsed row standing in for it), `chain` =
-    /// an ancestor of the leaf.
-    private enum RowActivity { case none, chain, leaf }
-
-    /// Two separate visual languages, never confused: the active chain is
-    /// FILL (accent wash, strong on the leaf — where you ARE, derived from
-    /// the key window, so auto-follow/⌘⇧J/clicks all move it for free);
-    /// the keyboard cursor is a RING (outline only, visible only while the
-    /// bar owns the keyboard — what enter/rename would hit).
+    /// A row's surface (`InkStyle.treeRow`). `place` is its own in the
+    /// DERIVED active chain: `leaf` where keystrokes land right now (or a
+    /// collapsed row standing in for it), `chain` an ancestor of the leaf,
+    /// both from the key window, so auto-follow, ⌘⇧J and clicks all move it
+    /// for free. The cursor's ring shows only while the bar owns the keyboard:
+    /// what enter and rename would hit. `state` follows the dots: a collapsed
+    /// parent wears the rollup, expanded rows their own.
     private func rowBackground(
-        id: String, hovered: Bool,
-        activity: RowActivity = .none,
-        state: AgentState? = nil
+        id: String, hovered: Bool, activity place: TreePlace = .none, state: AgentState? = nil
     ) -> some View {
-        ZStack {
-            // The state's whisper, under everything: same collapse logic
-            // as the dots (collapsed parent wears the rollup, expanded
-            // rows wear their own).
-            if let tint = stateTint(state) {
-                RoundedRectangle(cornerRadius: 4).fill(tint)
-            }
-            switch activity {
-            case .leaf:
-                RoundedRectangle(cornerRadius: 4).fill(Color.accentColor.opacity(0.35))
-            case .chain:
-                RoundedRectangle(cornerRadius: 4).fill(Color.accentColor.opacity(0.12))
-            case .none:
-                EmptyView()
-            }
-            if hovered {
-                RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08))
-            }
-            if model.keyboardActive, model.selection == id {
-                RoundedRectangle(cornerRadius: 4)
-                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
-            }
-        }
-    }
-
-    private func stateTint(_ state: AgentState?) -> Color? {
-        switch state {
-        case .blocked: return Color.orange.opacity(0.10)
-        case .working: return Color.yellow.opacity(0.06)
-        case .interrupting: return Color.yellow.opacity(0.06)
-        case .unknown: return Color.gray.opacity(0.06)
-        case .done: return Color.teal.opacity(0.06)
-        case .idle, nil: return nil
-        }
+        Color.clear.ink(.treeRow(
+            lit: hovered, place: place, state: state,
+            cursor: model.keyboardActive && model.selection == id))
     }
 }

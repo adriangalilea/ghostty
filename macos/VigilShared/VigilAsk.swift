@@ -27,31 +27,30 @@ struct VigilAsk: View {
     #endif
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        InkStack {
             if heading != nil || since != nil {
-                HStack(spacing: 4) {
-                    Image(systemName: "eye.fill").foregroundStyle(.orange)
+                InkInline(.gap(.xs)) {
+                    Image(systemName: "eye.fill").ink(.size(.sm).ink(.color(.needsYou)))
                     if let since {
                         (Text((heading.map { "\($0) · " } ?? "") + "asked ")
                             + Text(Date(timeIntervalSince1970: since), format: .relative(presentation: .named)))
-                            .inkText(.detail)
+                            .ink(.detail)
                     } else if let heading {
-                        Text(heading).inkText(.detail)
+                        Text(heading).ink(.detail)
                     }
                 }
             }
             if case .standalone(let note) = standing.phase {
-                if let note { Text(note).inkText(.detail) }
+                if let note { Text(note).ink(.detail) }
                 standaloneCard
             } else if standing.phase != .over {
                 if let question = standing.ask.request.asks.first?.question {
-                    Text(verbatim: question)
+                    Text(verbatim: question).ink()
                 }
-                Text(Authz.PendingRow.says(standing.phase, name: "Vigil")).inkText(.detail)
+                Text(Authz.PendingRow.says(standing.phase, name: "Vigil")).ink(.detail)
             }
-            if let line = said ?? answered { Text(line).inkText(.detail) }
+            if let line = said ?? answered { Text(line).ink(.detail) }
         }
-        .padding(.top, 2)
     }
 
     @ViewBuilder private var standaloneCard: some View {
@@ -62,7 +61,7 @@ struct VigilAsk: View {
             Attention.RequestCard(standing.ask.request) { prompt in
                 standing.ask.card(of: prompt, forms: forms, finger: false) { _, drawn in
                     Label("\(drawn.action.title) on \(mac ?? "the host Mac")", systemImage: "lock")
-                        .font(.callout)
+                        .ink(.label)
                 } answer: { given, typed in
                     guard let shown = bindings[prompt.id] else { throw Refused(description: "This question changed.") }
                     try await give(given, typed: typed, shown: shown, owner: false)
@@ -103,7 +102,7 @@ struct VigilQuestions: View {
                      answer: { try await chats.host.answer($0) }, pressedByPerson: chats.host.pressedByPerson)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onAppear { appeared(ask.id) }
-            Divider()
+            InkHairline()
         }
     }
 }
@@ -117,10 +116,10 @@ struct VigilLastingAnswer: View {
     let revoke: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "checkmark.seal").inkForeground(.muted)
+        InkInline {
+            Image(systemName: "checkmark.seal").ink(.size(.sm).ink(.muted))
             Text("These two post to each other without asking you, " + (until > 0 ? "until " + Messages.clock(until, zone: .current) : "until you end it"))
-                .inkText(.detail)
+                .ink(.detail)
             Button("End", action: revoke).buttonStyle(.ink).focusable(false)
         }
     }

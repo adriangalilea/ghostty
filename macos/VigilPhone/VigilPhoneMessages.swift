@@ -147,7 +147,7 @@ struct PhonePendingQuestions: View {
     var body: some View {
         if !store.asking.isEmpty {
             ScrollView {
-                VStack(alignment: .leading) {
+                InkStack(.page) {
                     ForEach(store.asking, id: \.self) { root in
                         if let chats = store.hosts[root], let host = phone.hosts.first(where: { $0.id == root }) {
                             VigilQuestions(chats: chats, mac: host.name) { request in
@@ -155,10 +155,10 @@ struct PhonePendingQuestions: View {
                             }
                         }
                     }
-                }.padding(.horizontal)
+                }
             }
             .frame(maxHeight: 300)
-            .background(.regularMaterial)
+            .background(.bar)
         }
     }
 }
@@ -175,14 +175,19 @@ struct PhoneMessagesScreen: View {
             if hosts.count == 1, let chats = store.hosts[hosts[0].id] {
                 PhoneHostChats(chats: chats)
             } else if hosts.isEmpty {
-                Text("No host is paired with this phone").inkText(.detail)
+                InkEmpty("No host is paired with this phone", symbol: "envelope")
             } else {
-                List(hosts, id: \.id) { host in
-                    if let chats = store.hosts[host.id] {
-                        NavigationLink {
-                            PhoneHostChats(chats: chats).navigationTitle(host.name).toolbarTitleDisplayMode(.inline)
-                        } label: {
-                            PhoneHostRow(name: host.name, chats: chats)
+                InkScreen {
+                    InkStack(.rows) {
+                        ForEach(hosts, id: \.id) { host in
+                            if let chats = store.hosts[host.id] {
+                                NavigationLink {
+                                    PhoneHostChats(chats: chats).navigationTitle(host.name).toolbarTitleDisplayMode(.inline)
+                                } label: {
+                                    PhoneHostRow(name: host.name, chats: chats)
+                                }
+                                .buttonStyle(.row)
+                            }
                         }
                     }
                 }
@@ -206,15 +211,13 @@ private struct PhoneHostRow: View {
     let name: String
     @ObservedObject var chats: VigilChats
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(name).font(.headline)
-            switch chats.reach {
-            case .unreachable(let why): Text("Can't reach this host's chats yet. \(why)").inkText(.detail)
-            case .waiting: Text("Reaching its chats…").inkText(.detail)
-            case .reached:
-                Text(chats.rows.isEmpty ? "You have no chats" : "\(chats.rows.count) chats, \(chats.unread) unread").inkText(.detail)
-            }
+    var body: some View { InkRow(name, detail: standing, opens: true) }
+
+    private var standing: String {
+        switch chats.reach {
+        case .unreachable(let why): "Can't reach this host's chats yet. \(why)"
+        case .waiting: "Reaching its chats…"
+        case .reached: chats.rows.isEmpty ? "You have no chats" : "\(chats.rows.count) chats, \(chats.unread) unread"
         }
     }
 }
@@ -230,7 +233,7 @@ struct PaneMessages: View {
         if let chats = store.hosts[root] {
             VigilPaneChat(pane: pane, chats: chats, waiting: chats.marks.waiting(pane: pane))
         } else {
-            Text("That host is not paired with this phone").inkText(.detail)
+            InkEmpty("That host is not paired with this phone", symbol: "envelope")
         }
     }
 }

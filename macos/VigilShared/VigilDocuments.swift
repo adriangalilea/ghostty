@@ -1,6 +1,7 @@
 import Foundation
 import GitKit
 import GitViews
+import Ink
 import MarkdownEditing
 import SwiftUI
 import VigilWire
@@ -374,32 +375,36 @@ struct VigilDocuments: View {
             let wide = room.size.width >= Self.wide
             Group {
                 if let failure = model.failure {
-                    GitStateView(.failed(Unread(description: failure), retry: { Task { await model.start() } }))
+                    InkEmpty("Documents not read", detail: failure, tone: .bad,
+                             action: InkAction("Try again", work: { await model.start() }))
                 } else if let list = model.list {
                     if let unread = list.unread {
-                        GitStateView(.empty(title: "No documents", message: unread, symbol: "doc.text"))
+                        InkEmpty("No documents", detail: unread, symbol: "doc.text")
                     } else if list.documents.isEmpty {
-                        GitStateView(.empty(title: "No documents", message: "Its agent's record names no file it works from yet.",
-                                            symbol: "doc.text"))
+                        InkEmpty("No documents", detail: "Its agent's record names no file it works from yet.", symbol: "doc.text")
                     } else {
                         HStack(spacing: 0) {
                             if wide {
                                 side(list).frame(width: 248)
-                                Rectangle().fill(colour(typography.palette.hairline)).frame(width: 1)
+                                InkHairline(.vertical)
                             }
                             VStack(spacing: 0) {
                                 bar(list, wide: wide)
-                                Rectangle().fill(colour(typography.palette.hairline)).frame(height: 1)
+                                InkHairline()
                                 sheet(list)
                             }
                         }
                     }
                 } else {
-                    GitStateView(.loading("Reading the documents"))
+                    InkEmpty("Reading the documents", busy: true)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(colour(typography.palette.ground))
+        }
+        // The page's own paper, and its ink in what stands round it.
+        .inkTheme { [ground = colour(typography.palette.ground), accent = colour(typography.palette.accent)] in
+            $0.accent = accent
+            $0.background = .ground(ground)
         }
         .task { await model.start() }
         .onDisappear { model.stop() }
@@ -409,7 +414,7 @@ struct VigilDocuments: View {
     /// it: a popover on the Mac, a sheet on the phone.
     private var contentsButton: some View {
         Button { contents = true } label: { Image(systemName: "list.bullet.indent") }
-            .buttonStyle(.plain)
+            .buttonStyle(.tool)
             .help("Contents")
             .disabled(page.outline.isEmpty)
             .popover(isPresented: $contents) {
@@ -421,10 +426,6 @@ struct VigilDocuments: View {
             }
     }
 
-    private struct Unread: Error, CustomStringConvertible {
-        let description: String
-    }
-
     // MARK: The page
 
     @ViewBuilder private func sheet(_ list: DocumentList) -> some View {
@@ -432,9 +433,11 @@ struct VigilDocuments: View {
         case .conflict(let theirs):
             conflict(theirs, list)
         case .reading where model.base == nil:
-            GitStateView(.loading("Reading"))
+            InkEmpty("Reading", busy: true).frame(maxHeight: .infinity)
         case .failed(let why) where model.base == nil:
-            GitStateView(.failed(Unread(description: why), retry: { Task { await model.retry() } }))
+            InkEmpty("Document not read", detail: why, tone: .bad,
+                     action: InkAction("Try again", work: { await model.retry() }))
+                .frame(maxHeight: .infinity)
         default:
             if let path = model.shown {
                 MarkdownEditor.View(
@@ -450,19 +453,17 @@ struct VigilDocuments: View {
     /// file's against this side's, and which one stays.
     private func conflict(_ theirs: DocumentText, _ list: DocumentList) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("This file changed on the Mac while you were editing it.")
-                    .font(.callout.weight(.semibold))
+            InkStack(.pane) {
+                Text("This file changed on the Mac while you were editing it.").ink(.heading)
                 Text("Below, the file as it is now against your text: red is only in the file, green only in yours. Nothing was written.")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 10) {
+                    .ink(.detail)
+                InkInline {
                     Button { Task { await model.keepMine() } } label: { Label("Write Mine Over It", systemImage: "square.and.arrow.down") }
                     Button { model.takeTheirs() } label: { Label("Take the File's", systemImage: "arrow.uturn.backward") }
                 }
                 .labelStyle(.titleAndIcon)
-                .buttonStyle(.bordered)
+                .buttonStyle(.ink)
             }
-            .padding(16)
             DiffPage(old: theirs.text, new: model.text, path: PaneDocumentsModel.tilde(theirs.path, home: list.home))
         }
     }
@@ -470,15 +471,15 @@ struct VigilDocuments: View {
     // MARK: The bar over the page
 
     private func bar(_ list: DocumentList, wide: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
+        InkStack(.pane.gap(.sm)) {
+            InkInline {
                 if !wide { picker(list) }
                 if wide, let document = model.document {
-                    Text(Self.title(document)).font(.callout.weight(.semibold)).lineLimit(1)
-                    Text(Self.folder(document, home: list.home)).font(.caption).foregroundStyle(colour(typography.palette.quiet))
+                    Text(Self.title(document)).ink(.body.weight(.semibold).ink(pen(\.words))).lineLimit(1)
+                    Text(Self.folder(document, home: list.home)).ink(.detail.ink(pen(\.quiet)))
                         .lineLimit(1).truncationMode(.head)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 0)
                 standing
                 if !wide { contentsButton }
                 if model.tell != nil, let document = model.document, document.changedSinceLoaded || model.wasTold {
@@ -489,7 +490,7 @@ struct VigilDocuments: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.ink)
                     .controlSize(.small)
                     .disabled(model.wasTold || model.telling)
                     .help("Types one line into its pane: it edited nothing itself, so it is asked to read this file again")
@@ -497,14 +498,10 @@ struct VigilDocuments: View {
             }
             if let document = model.document {
                 Text(Self.sees(document, list))
-                    .font(.caption)
-                    .foregroundStyle(colour(document.changedSinceLoaded || document.taken != nil ? typography.palette.accent : typography.palette.quiet))
+                    .ink(.detail.ink(pen(document.changedSinceLoaded || document.taken != nil ? \.accent : \.quiet)))
                     .lineLimit(2)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .foregroundStyle(colour(typography.palette.words))
         // ⌘S writes now what a pause would write.
         .background {
             Button("") { Task { await model.save() } }.keyboardShortcut("s", modifiers: .command).opacity(0)
@@ -512,20 +509,17 @@ struct VigilDocuments: View {
     }
 
     @ViewBuilder private var standing: some View {
-        let quiet = colour(typography.palette.quiet)
+        let quiet = InkStyle.detail.ink(pen(\.quiet))
         switch model.standing {
-        case .reading: ProgressView().controlSize(.small)
-        case .saved: Label("Saved", systemImage: "checkmark").font(.caption).foregroundStyle(quiet)
-        case .edited: Label("Edited", systemImage: "pencil").font(.caption).foregroundStyle(quiet)
-        case .saving: Label("Saving", systemImage: "arrow.up").font(.caption).foregroundStyle(quiet)
-        case .conflict: Label("Changed on the Mac", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+        case .reading: InkSpinner()
+        case .saved: Label("Saved", systemImage: "checkmark").ink(quiet)
+        case .edited: Label("Edited", systemImage: "pencil").ink(quiet)
+        case .saving: Label("Saving", systemImage: "arrow.up").ink(quiet)
+        case .conflict: InkNote("Changed on the Mac", .warning)
         case .failed(let why):
-            Button { Task { await model.retry() } } label: {
-                Label("Not saved: \(why)", systemImage: "exclamationmark.triangle").font(.caption).lineLimit(1)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.red)
-            .help("Press to try again")
+            Button { Task { await model.retry() } } label: { InkNote("Not saved: \(why)", .error).lineLimit(1) }
+                .buttonStyle(.plain)
+                .help("Press to try again")
         }
     }
 
@@ -562,11 +556,11 @@ struct VigilDocuments: View {
             }
             .labelStyle(.titleAndIcon)
         } label: {
-            HStack(spacing: 5) {
-                Text(model.document.map(Self.title) ?? "Documents").font(.callout.weight(.semibold)).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+            InkInline(.gap(.xs)) {
+                Text(model.document.map(Self.title) ?? "Documents").ink(.body.weight(.semibold)).lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").ink(.size(.xs))
             }
-            .foregroundStyle(colour(typography.palette.titles))
+            .ink(.ink(pen(\.titles)))
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -577,53 +571,39 @@ struct VigilDocuments: View {
     private func side(_ list: DocumentList) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                InkStack(.pad(.sm).gap(.xxs)) {
                     ForEach(Self.kinds, id: \.0) { kind, title in
                         let documents = list.documents.filter { $0.kind == kind }
                         if !documents.isEmpty {
-                            Text(title.uppercased())
-                                .font(.caption2.weight(.semibold)).kerning(0.6)
-                                .foregroundStyle(colour(typography.palette.quiet))
-                                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
+                            Text(title).ink(.caption.weight(.semibold).ink(pen(\.quiet)).pad(.sm))
                             ForEach(documents) { document in row(document, list) }
                         }
                     }
                 }
-                .padding(.bottom, 8)
             }
-            .frame(maxHeight: 320)
-            .fixedSize(horizontal: false, vertical: true)
-            Rectangle().fill(colour(typography.palette.hairline)).frame(height: 1)
+            .inkHugs(most: 320)
+            InkHairline()
             MarkdownEditor.Contents(page)
         }
     }
 
     private func row(_ document: PaneDocument, _ list: DocumentList) -> some View {
         let current = document.path == model.shown
-        let palette = typography.palette
         return Button { Task { await model.open(document.path) } } label: {
-            HStack(spacing: 0) {
-                RoundedRectangle(cornerRadius: 1).fill(colour(palette.accent)).frame(width: 2).opacity(current ? 1 : 0)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text(Self.title(document)).font(.callout).lineLimit(1)
-                            .foregroundStyle(colour(current ? palette.titles : palette.words))
-                        if document.changedSinceLoaded {
-                            Circle().fill(colour(palette.accent)).frame(width: 5, height: 5)
-                                .help("Changed since \(Self.agent(list)) read it")
-                        }
+            InkStack(.gap(.xs)) {
+                InkInline(.gap(.xs)) {
+                    Text(Self.title(document)).ink(.label.ink(pen(current ? \.titles : \.words))).lineLimit(1)
+                    if document.changedSinceLoaded {
+                        InkStateDot(.still, tint: colour(typography.palette.accent))
+                            .help("Changed since \(Self.agent(list)) read it")
                     }
-                    Text(document.modified == nil ? "gone from the Mac" : Self.folder(document, home: list.home))
-                        .font(.caption2).foregroundStyle(colour(palette.quiet)).lineLimit(1).truncationMode(.head)
                 }
-                .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 5)
-                Spacer(minLength: 0)
+                Text(document.modified == nil ? "gone from the Mac" : Self.folder(document, home: list.home))
+                    .ink(.caption.ink(pen(\.quiet))).lineLimit(1).truncationMode(.head)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ink(.choice.hover(.fill(.hover)).selected(.fill(.raised)), on: current))
         .disabled(document.modified == nil)
-        .opacity(document.modified == nil ? 0.5 : 1)
     }
 
     // MARK: Words
@@ -682,6 +662,11 @@ struct VigilDocuments: View {
                 ? "Changed since \(agent) read it\(read). It reads a skill again each time the skill is invoked."
                 : "\(agent) reads a skill again each time the skill is invoked."
         }
+    }
+
+    /// Words in one of the page's own inks.
+    private func pen(_ ink: KeyPath<MarkdownEditor.Palette, MarkdownEditor.Palette.Pair>) -> InkPen {
+        .color(colour(typography.palette[keyPath: ink]))
     }
 
     private func colour(_ pair: MarkdownEditor.Palette.Pair) -> Color {

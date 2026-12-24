@@ -1,3 +1,4 @@
+import Ink
 import SwiftUI
 
 /// THE face control. One component, one look, everywhere a thing has a
@@ -12,7 +13,6 @@ struct VigilFaceButton<Fallback: View>: View {
     @ViewBuilder var fallback: () -> Fallback
 
     @State private var picking = false
-    @State private var hovering = false
 
     var body: some View {
         Button {
@@ -25,19 +25,16 @@ struct VigilFaceButton<Fallback: View>: View {
             // words, with no box around either.
             Group {
                 if let emoji, let first = emoji.first {
-                    Text(String(first)).font(.system(size: 11 * scale))
+                    Text(String(first)).ink(.size(.sm))
                 } else {
                     fallback()
                 }
             }
             .frame(width: VigilNameCell<Fallback>.face * scale, height: 16 * scale)
-            .background(
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.primary.opacity(hovering ? 0.15 : 0)))
+            .ink(.face)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
         .help("Pick a face")
         // Beside the face, over the terminal: under it, the picker is far
         // wider than the sidebar's edge leaves room for, and its arrow was
@@ -47,6 +44,7 @@ struct VigilFaceButton<Fallback: View>: View {
                 onPick(picked)
                 picking = false
             }
+            .vigilOffTree()
         }
     }
 }

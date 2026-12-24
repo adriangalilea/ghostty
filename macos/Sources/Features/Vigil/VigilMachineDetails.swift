@@ -1,3 +1,4 @@
+import Ink
 import MachineStateViews
 import MachineStates
 import SwiftUI
@@ -21,25 +22,20 @@ struct VigilMachineDetails: View {
     init(_ shown: Shown) { self.shown = shown }
 
     var body: some View {
-        Group {
+        InkStack(.pane) {
             switch shown {
             case .snapshot(let snapshot):
-                VStack(alignment: .leading, spacing: 14) {
-                    MachineState.Details(snapshot)
-                    if snapshot.disk != nil {
-                        Divider()
-                        MachineState.Details(snapshot, of: .disk)
-                    }
-                    Divider()
-                    MachineState.Details(snapshot, of: .heat)
+                MachineState.Details(snapshot)
+                if snapshot.disk != nil {
+                    InkHairline()
+                    MachineState.Details(snapshot, of: .disk)
                 }
+                InkHairline()
+                MachineState.Details(snapshot, of: .heat)
             case .words(let words):
-                Text(words)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(words).ink(.detail).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(16)
         // Wide enough for a battery's capacity line whole
         // ("92% of design (5600 of 6075 mAh)").
         .frame(width: 340, alignment: .leading)

@@ -1,3 +1,4 @@
+import Ink
 import SwiftUI
 
 /// ONE naming control, used by every row that has a name: the face on the
@@ -9,8 +10,8 @@ struct VigilNameCell<Fallback: View>: View {
     let emoji: String?
     let title: String
     var scale: CGFloat = 1
-    let font: Font
-    let color: Color
+    /// The words' look, read and typed alike.
+    let style: InkStyle
     /// nil = this row cannot be renamed (no identity to write to).
     var onRename: ((String?) -> Void)?
     var onPickEmoji: ((String?) -> Void)?
@@ -28,7 +29,7 @@ struct VigilNameCell<Fallback: View>: View {
             if editing {
                 TextField("", text: $draft)
                     .textFieldStyle(.plain)
-                    .font(font)
+                    .ink(style.untrimmed())
                     .focused($focused)
                     .onSubmit(commit)
                     // Esc leaves it exactly as it was.
@@ -39,8 +40,7 @@ struct VigilNameCell<Fallback: View>: View {
                     .onChange(of: focused) { _, now in if !now { commit() } }
             } else {
                 Text(title)
-                    .font(font)
-                    .foregroundColor(color)
+                    .ink(style.untrimmed())
                     .lineLimit(1)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) {
@@ -65,7 +65,7 @@ struct VigilNameCell<Fallback: View>: View {
     private var slot: some View {
         Group {
             if let emoji, let first = emoji.first {
-                Text(String(first)).font(.system(size: 11 * scale))
+                Text(String(first)).ink(.size(.sm))
             } else {
                 fallback()
             }

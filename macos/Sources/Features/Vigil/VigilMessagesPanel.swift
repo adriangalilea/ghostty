@@ -408,7 +408,7 @@ enum VigilMessagesPanel {
             return
         }
         let window = NSWindow(contentViewController: NSHostingController(
-            rootView: VigilMessagesWindow(chosen: chosen).frame(minWidth: 360, minHeight: 360)))
+            rootView: VigilMessagesWindow(chosen: chosen).frame(minWidth: 360, minHeight: 360).vigilLook()))
         window.title = "Messages"
         window.setContentSize(NSSize(width: 980, height: 720))
         window.isReleasedWhenClosed = false
@@ -533,13 +533,12 @@ struct VigilMessagesWindow: View {
             // Kept under the question, so what was being written stays.
             VStack(spacing: 0) {
                 if !questions.isEmpty, !asking {
-                    HStack {
-                        Text(questions.count == 1 ? "A question waits for you" : "\(questions.count) questions wait for you")
-                        Spacer()
+                    InkInline(.pane) {
+                        Text(questions.count == 1 ? "A question waits for you" : "\(questions.count) questions wait for you").ink(.label)
+                        Spacer(minLength: 0)
                         Button("Answer") { aside = [] }.buttonStyle(.ink)
                     }
-                    .padding(.inkGap)
-                    Divider()
+                    InkHairline()
                 }
                 VigilChat(chats: chats, chosen: $chosen.id)
             }
@@ -548,7 +547,7 @@ struct VigilMessagesWindow: View {
             .accessibilityHidden(asking)
             if asking {
                 ScrollView {
-                    VStack(alignment: .leading) {
+                    InkStack(.page) {
                         VigilQuestions(chats: chats, relayed: false) { request in
                             messagesLog.info("question appeared", ["request": request])
                         }
@@ -556,7 +555,6 @@ struct VigilMessagesWindow: View {
                     }
                     .frame(maxWidth: 400, alignment: .leading)
                     .frame(maxWidth: .infinity)
-                    .padding()
                 }
             }
         }
@@ -590,41 +588,36 @@ private struct VigilChatPlace: View {
     @ObservedObject var sidebar: VigilSidebarModel
 
     var body: some View {
-        HStack(spacing: 4) {
+        InkInline(.pane.gap(.xs)) {
             if let place = sidebar.place(ofPane: pane) {
                 step(place.row.label, face: place.row.emoji, symbol: "square.grid.2x2", tip: "Go to the workspace \(place.row.label)") {
                     sidebar.go(to: .workspace, of: place)
                 }
                 if place.tabShown {
-                    Image(systemName: "chevron.compact.right").inkForeground(.faint)
+                    Image(systemName: "chevron.compact.right").ink(.ink(.faint))
                     step(place.tab.title, face: place.tab.emoji, symbol: "rectangle.on.rectangle", tip: "Go to the tab \(place.tab.title)") {
                         sidebar.go(to: .tab, of: place)
                     }
                 }
-                Image(systemName: "chevron.compact.right").inkForeground(.faint)
+                Image(systemName: "chevron.compact.right").ink(.ink(.faint))
                 step(place.pane.title, face: place.pane.emoji, symbol: "terminal", tip: "Go to the pane \(place.pane.title)") {
                     sidebar.go(to: .pane, of: place)
                 }
             } else {
-                Text("Its pane is in no workspace now").inkText(.caption)
+                Text("Its pane is in no workspace now").ink(.caption)
             }
             Spacer(minLength: 0)
         }
         .lineLimit(1)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.10)).frame(height: 1) }
+        .overlay(alignment: .bottom) { InkHairline() }
     }
 
     private func step(_ title: String, face: String? = nil, symbol: String, tip: String, _ go: @escaping () -> Void) -> some View {
         Button(action: go) {
-            HStack(spacing: 3) {
-                if let face, !face.isEmpty { Text(face) } else { Image(systemName: symbol).inkForeground(.muted) }
-                Text(title).inkText(.caption, trim: []).truncationMode(.middle)
-            }
-            .contentShape(Rectangle())
+            if let face, !face.isEmpty { Text(face) } else { Image(systemName: symbol) }
+            Text(title).truncationMode(.middle)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.ink(.tool.size(.xs)))
         .inkTip(tip)
     }
 }

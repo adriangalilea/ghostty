@@ -27,6 +27,7 @@ struct AccountRow: View {
     /// Only the pane's own account shows the time its login was checked.
     var compact = false
     @InkMetrics private var metrics
+    @Environment(\.inkLook) private var look
 
     private var stale: Bool {
         guard let checked = account.login.checkedAt else { return true }
@@ -34,11 +35,11 @@ struct AccountRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: .inkGap) {
-            HStack(alignment: .firstTextBaseline, spacing: .inkGap) {
-                if showsIdentity { Text(account.name).inkText(.label, emphasized: current) }
-                if let plan = account.plan { Text(plan).inkText(.detail) }
-                Spacer(minLength: .inkGap)
+        InkStack(.gap(.sm)) {
+            InkInline(align: .firstTextBaseline) {
+                if showsIdentity { Text(account.name).ink(.label.weight(current ? .semibold : .medium)) }
+                if let plan = account.plan { Text(plan).ink(.detail) }
+                Spacer(minLength: 0)
                 if account.login.state != .ready {
                     let tone: InkTone = account.login.state == .loggedOut ? .bad : .warn
                     InkStatus(account.login.state.said, tone: stale ? .neutral : tone)
@@ -51,49 +52,44 @@ struct AccountRow: View {
                 }
             }
             // Whose login it is, so the name is never taken for the account.
-            if let email = account.email { Text(email).inkText(.caption) }
+            if let email = account.email { Text(email).ink(.caption) }
             if !compact {
-                if let checked = account.login.checkedAt {
-                    Text("Login checked \(Self.age(checked, now: now))\(stale ? " · cached" : "")").inkText(.caption)
-                } else {
-                    Text("Login check time unknown").inkText(.caption)
-                }
+                Text(account.login.checkedAt.map { "Login checked \(Self.age($0, now: now))\(stale ? " · cached" : "")" }
+                    ?? "Login check time unknown").ink(.caption)
             }
-            if let detail = account.login.detail { Text(detail).inkText(.caption) }
+            if let detail = account.login.detail { Text(detail).ink(.caption) }
             if account.login.state != .ready, let fix = account.login.fix {
-                Text(fix).inkText(.caption).textSelection(.enabled)
+                Text(fix).ink(.caption).textSelection(.enabled)
             }
             if account.usage.error == nil, !account.limits.isEmpty {
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: .inkGap, verticalSpacing: .inkTight) {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: look.theme.points(.sm),
+                     verticalSpacing: look.theme.points(.sm)) {
                     ForEach(Array(account.limits.enumerated()), id: \.offset) { _, limit in
                         let used = limit.percent(at: now)
                         let applies = limit.gates(model)
                         GridRow {
-                            Text(Self.name(limit)).inkText(.caption)
+                            Text(Self.name(limit)).ink(.caption)
                             ProgressView(value: min(max((used ?? 0) / 100, 0), 1))
                                 .progressViewStyle(.ink)
                                 .tint(applies ? Self.tone(limit, used: used).color : InkTone.neutral.color)
                                 .frame(width: metrics.height * 3)
                                 .gridCellAnchor(.leading)
-                            Text(used.map { "\(Int($0.rounded()))%" } ?? "–").inkText(.caption).monospacedDigit()
+                            Text(used.map { "\(Int($0.rounded()))%" } ?? "–").ink(.caption.face(.figures))
                                 .gridColumnAlignment(.trailing)
-                            VStack(alignment: .leading, spacing: 0) {
-                                if let measured = limit.measuredAt ?? account.usage.readAt {
-                                    Text("Read \(Self.age(measured, now: now))").inkText(.caption)
-                                } else {
-                                    Text("Measurement time unknown").inkText(.caption)
-                                }
+                            InkStack(.gap(.xs)) {
+                                Text((limit.measuredAt ?? account.usage.readAt).map { "Read \(Self.age($0, now: now))" }
+                                    ?? "Measurement time unknown")
                                 let note = Self.note(limit, used: used, now: now)
-                                if !note.isEmpty { Text(note).inkText(.caption) }
-                                if !applies { Text("does not limit \(modelName ?? "this pane's model")").inkText(.caption) }
+                                if !note.isEmpty { Text(note) }
+                                if !applies { Text("does not limit \(modelName ?? "this pane's model")") }
                             }
-                            .monospacedDigit()
+                            .ink(.caption.face(.figures))
                         }
-                        .opacity(applies ? 1 : 0.6)
+                        .opacity(applies ? 1 : look.theme.dim)
                     }
                 }
             }
-            ForEach(Self.words(account, now: now), id: \.self) { Text($0).inkText(.caption) }
+            ForEach(Self.words(account, now: now), id: \.self) { Text($0).ink(.caption) }
         }
         .accessibilityElement(children: .combine)
     }

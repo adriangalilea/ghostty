@@ -1,5 +1,6 @@
 import AttentionViews
 import Attentions
+import Ink
 import SwiftUI
 import VigilWire
 
@@ -27,7 +28,6 @@ struct VigilKeptNotice: View {
             }
         }]
         return Attention.Card(notice, acts: acts)
-            .padding(.horizontal, .inkGap)
-            .padding(.top, .inkGap)
+            .ink(.pad(.horizontal, .sm).pad(.top, .sm))
     }
 }

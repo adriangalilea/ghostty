@@ -112,23 +112,17 @@ struct VigilWatches: View {
         let all = VigilWatchList.items(boards)
         let current = selected ?? Tab.allCases.first(where: { tab in all.contains { tab.includes($0.record) } }) ?? .queue
         let rows = all.filter { current.includes($0.record) }
-        VStack(alignment: .leading) {
+        InkStack {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    ForEach(Tab.allCases, id: \.self) { tab in
-                        let count = all.filter { tab.includes($0.record) }.count
-                        Button("\(tab.rawValue) \(count)") { selected = tab }
-                            .buttonStyle(.bordered)
-                            .tint(tab == current ? Color.accentColor : Color.secondary)
-                            .accessibilityAddTraits(tab == current ? .isSelected : [])
-                    }
-                }
+                InkTabs(
+                    Binding(get: { current }, set: { selected = $0 }),
+                    Tab.allCases.map { tab in InkTab(tab.rawValue, tab, count: all.filter { tab.includes($0.record) }.count) })
             }
             Attention.List([Attention.ListSection(current.rawValue, rows)].filter { !$0.items.isEmpty },
                            unread: { $0.record.isBroken || $0.record.queued }) { item in
                 VigilWatchRow(item: item, host: host)
             } empty: {
-                Text("No watches here.").foregroundStyle(.secondary)
+                InkEmpty("No watches here.", symbol: "binoculars")
             }
         }
     }
@@ -146,7 +140,7 @@ struct VigilPaneWatches: View {
                        unread: { $0.record.isBroken }) { item in
             VigilWatchRow(item: item, host: host)
         } empty: {
-            Text("No watch reaches this pane.").foregroundStyle(.secondary)
+            InkEmpty("No watch reaches this pane.", symbol: "binoculars")
         }
     }
 }
@@ -167,14 +161,11 @@ struct VigilWatchRow: View {
         )
         .content {
             if record.isBroken {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(record.broken, id: \.self) { broken in
-                        Label(broken.words, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(InkTone.warn.color)
-                    }
+                InkStack(.gap(.sm)) {
+                    ForEach(record.broken, id: \.self) { InkNote($0.words, .warning) }
                 }
             } else if let dead = record.dead {
-                Label(dead, systemImage: "xmark.circle").foregroundStyle(.secondary)
+                Label(dead, systemImage: "xmark.circle").ink(.detail)
             }
         }
         .opened {
@@ -220,11 +211,11 @@ struct VigilWatchFacts: View {
     private var record: WatchRecord { item.record }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        InkStack {
             InkFacts {
-                InkFact("Waits on") { Text(record.command.joined(separator: " ")).font(.body.monospaced()).textSelection(.enabled) }
-                if let agentText = record.agentText { InkFact("Tells the agent") { Text(agentText) } }
-                if let userText = record.userText { InkFact("Tells you") { Text(userText) } }
+                InkFact("Waits on") { Text(record.command.joined(separator: " ")).ink(.code).textSelection(.enabled) }
+                if let agentText = record.agentText { InkFact("Tells the agent", agentText) }
+                if let userText = record.userText { InkFact("Tells you", userText) }
                 InkFact("Reaches") {
                     ForEach(record.recipients, id: \.pane) { r in
                         Button { host.open(item.root, r.pane) } label: {
@@ -235,21 +226,22 @@ struct VigilWatchFacts: View {
                 }
                 InkFact("Watch") { Text(record.id).textSelection(.enabled) }
                 if let budget = record.budget {
-                    InkFact("Owner") { Text(budget.owner.map { "\($0.member) · \($0.conversation)" } ?? "You") }
-                    InkFact("Budget") { Text("\(budget.starts) of \(budget.limit) starts · expires \(Date(timeIntervalSince1970: budget.expires).formatted())") }
+                    InkFact("Owner", budget.owner.map { "\($0.member) · \($0.conversation)" } ?? "You")
+                    InkFact("Budget", "\(budget.starts) of \(budget.limit) starts · expires \(Date(timeIntervalSince1970: budget.expires).formatted())")
                 }
-                InkFact("State") { Text(record.state.words) }
-                if let runner = record.runner { InkFact("Runner") { Text("process \(runner)").monospacedDigit() } }
-                InkFact("Log") { Text(record.log).font(.callout.monospaced()).textSelection(.enabled) }
+                InkFact("State", record.state.words)
+                if let runner = record.runner { InkFact("Runner", "process \(runner)") }
+                InkFact("Log") { Text(record.log).ink(.code).textSelection(.enabled) }
                 if let lastError = record.lastError {
-                    InkFact("Last stderr") { Text(lastError).font(.callout.monospaced()).foregroundStyle(InkTone.warn.color) }
+                    InkFact("Last stderr") { Text(lastError).ink(.code.tone(.warn)) }
                 }
             }
             if !record.runs.isEmpty {
-                InkLog(Self.lines(record), title: record.totalRuns > record.runs.count
-                       ? "The last \(record.runs.count) of \(record.totalRuns) runs" : "Runs", filter: false, label: "runs")
-                    .frame(height: 200)
-                    .inkGroup(padding: 0)
+                InkStack(.group.pad(.zero).clipped()) {
+                    InkLog(Self.lines(record), title: record.totalRuns > record.runs.count
+                           ? "The last \(record.runs.count) of \(record.totalRuns) runs" : "Runs", filter: false, label: "runs")
+                        .frame(height: 200)
+                }
             }
         }
     }
@@ -306,15 +298,15 @@ private struct VigilWatchControls: View {
     private var online: Bool { host.online.contains(item.root) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        InkStack(.body) {
             if !online {
-                Text("Offline · last update \(host.lastSeen[item.root]?.formatted() ?? "unknown")")
+                Text("Offline · last update \(host.lastSeen[item.root]?.formatted() ?? "unknown")").ink(.detail)
             }
             ForEach(record.incidents ?? []) { incident in
-                HStack {
+                InkInline {
                     Text(incident.reason)
                     if let seen = incident.acknowledged {
-                        Text("Acknowledged \(Date(timeIntervalSince1970: seen).formatted())").foregroundStyle(.secondary)
+                        Text("Acknowledged \(Date(timeIntervalSince1970: seen).formatted())").ink(.detail)
                     } else {
                         Button(incident.kind == .unbound && record.resumable == true ? "Retire without re-arming" : "Acknowledge") { perform(.acknowledge, incident.id) }
                     }
@@ -325,7 +317,7 @@ private struct VigilWatchControls: View {
                     WatchDeliveryControls(result: result, item: item, host: host)
                 } else {
                     Text("\(result.original) · \(result.state.rawValue) · \(result.decision ?? result.address?.member ?? "") · \(result.resolved.map { Date(timeIntervalSince1970: $0).formatted() } ?? "Awaiting receipt")")
-                    Text("Receipt \(result.id)").font(.caption.monospaced()).textSelection(.enabled)
+                    Text("Receipt \(result.id)").ink(.caption.face(.code)).textSelection(.enabled)
                 }
             }
             if record.resumable == true {
@@ -334,9 +326,10 @@ private struct VigilWatchControls: View {
             if let id = record.predecessor { Text("Continued from \(id)").textSelection(.enabled) }
             if let id = record.successor { Text("Successor \(id)").textSelection(.enabled) }
             if record.live { Button("Stop watch", role: .destructive) { perform(.stop) } }
-            if pending { ProgressView() }
-            if let failure { Text(failure).foregroundStyle(InkTone.warn.color) }
+            if pending { InkSpinner() }
+            if let failure { InkNote(failure, .warning) }
         }
+        .buttonStyle(.ink)
         .disabled(!online || pending || record.revision == nil)
     }
 
@@ -368,18 +361,16 @@ struct VigilWatchLink: View {
     var body: some View {
         Button("Review watch", systemImage: "binoculars") { showing = true }
             .sheet(isPresented: $showing) {
-                VStack(alignment: .leading) {
-                    HStack { Text("Watches").font(.headline); Spacer(); Button("Done") { showing = false } }
-                    ScrollView {
-                        if let item = VigilWatchList.items(store.boards).first(where: {
-                            $0.record.incidents?.contains(where: { $0.id == incident }) == true
-                        }) {
-                            VigilWatchControls(item: item, host: host)
-                            VigilWatchFacts(item: item, host: host)
-                        } else { Text("Record unavailable. Check the home Mac or its history.") }
-                    }
+                InkScreen("Watches", presentation: .sheet) {
+                    if let item = VigilWatchList.items(store.boards).first(where: {
+                        $0.record.incidents?.contains(where: { $0.id == incident }) == true
+                    }) {
+                        VigilWatchControls(item: item, host: host)
+                        VigilWatchFacts(item: item, host: host)
+                    } else { InkEmpty("Record unavailable.", detail: "Check the home Mac or its history.") }
+                } actions: {
+                    Button("Done") { showing = false }.buttonStyle(.ink)
                 }
-                .padding()
                 #if os(macOS)
                 .frame(width: 540, height: 480)
                 #endif
@@ -397,17 +388,17 @@ private struct WatchDeliveryControls: View {
     @State private var failure: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Divider()
-            Text("Run \(result.occurrence) → \(result.original)").font(.headline)
+        InkStack(.body) {
+            InkHairline()
+            Text("Run \(result.occurrence) → \(result.original)").ink(.heading)
             Text("Saved \(Date(timeIntervalSince1970: result.at).formatted()) · expires \(Date(timeIntervalSince1970: result.expires).formatted())")
-                .font(.caption)
+                .ink(.caption)
             if result.state == .parked {
                 Button("Wake original agent") { request(.wake) }
             } else if result.state == .unassigned {
-                Text("Original recipient unavailable").foregroundStyle(InkTone.warn.color)
+                InkNote("Original recipient unavailable", .warning)
             } else {
-                Text("Waiting for a unique recipient or an earlier receipt").foregroundStyle(.secondary)
+                Text("Waiting for a unique recipient or an earlier receipt").ink(.detail)
             }
             if let pane = result.newPane {
                 Button("Open \(pane)") { host.open(item.root, pane) }
@@ -422,8 +413,8 @@ private struct WatchDeliveryControls: View {
                     Button("Claude") { request(.spawn, "claude") }
                 }
             }
-            HStack {
-                TextField("@role or pane ID", text: $target)
+            InkInline {
+                InkField(text: $target, prompt: "@role or pane ID")
                     .onChange(of: target) { _, _ in preview = nil }
                 Button("Review") { request(.preview, target) }.disabled(target.isEmpty)
             }
@@ -432,13 +423,14 @@ private struct WatchDeliveryControls: View {
                 ScrollView { Text(preview.text).textSelection(.enabled) }.frame(maxHeight: 140)
                 Button("Confirm handover") { request(.confirm, target, preview.address) }
             }
-            HStack {
+            InkInline {
                 Button("Done elsewhere") { request(.close, "done") }
                 Button("Duplicate") { request(.close, "duplicate") }
             }
-            if pending { ProgressView() }
-            if let failure { Text(failure).foregroundStyle(InkTone.warn.color) }
+            if pending { InkSpinner() }
+            if let failure { InkNote(failure, .warning) }
         }
+        .buttonStyle(.ink)
         .disabled(pending)
         .onChange(of: item.record.revision) { _, _ in preview = nil }
     }
@@ -467,9 +459,9 @@ private struct WatchContinuation: View {
     @State private var errorText: String?
 
     var body: some View {
-        VStack(alignment: .leading) {
+        InkStack(.body) {
             let legacy = item.record.incidents?.contains { $0.kind == .unbound } == true
-            Text(legacy ? "Re-arm with an owner" : "Continue future work").font(.headline)
+            Text(legacy ? "Re-arm with an owner" : "Continue future work").ink(.heading)
             if let current = item.record.rearmOwner {
                 Text("\(current.member) · \(current.pane) · \(current.conversation)")
                 Text("New 24-hour limit · \(item.record.feed ? "up to 1,440 starts" : "one run"). Only the displayed owner receives any agent copy. The human copy stays unchanged.")
@@ -477,7 +469,7 @@ private struct WatchContinuation: View {
             } else if legacy {
                 Text("No active owner in the original pane. Choose an agent to review.")
             }
-            TextField("Owner pane ID or @role", text: $target)
+            InkField(text: $target, prompt: "Owner pane ID or @role")
                 .onChange(of: target) { _, _ in review = nil }
             if let review {
                 Text("\(review.address.member) · \(review.address.pane) · \(review.address.conversation)")
@@ -486,8 +478,9 @@ private struct WatchContinuation: View {
             } else {
                 Button("Review continuation") { ask(.reviewRun) }.disabled(target.isEmpty)
             }
-            if let errorText { Text(errorText).foregroundStyle(InkTone.warn.color) }
+            if let errorText { InkNote(errorText, .warning) }
         }
+        .buttonStyle(.ink)
         .onChange(of: item.record.revision) { _, _ in review = nil }
         .disabled(pending)
     }

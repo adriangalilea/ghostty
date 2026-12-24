@@ -1,4 +1,5 @@
 import AppKit
+import Ink
 import SwiftUI
 
 /// Per-window controls in the titlebar: the session's face chip (the door
@@ -28,49 +29,33 @@ struct VigilWindowMark: View {
             // Match the titlebar height and centre, so the buttons line up
             // with the native traffic lights instead of floating above them.
             .frame(height: 28)
+            .vigilLook()
     }
 
     private var content: some View {
-        HStack(spacing: 7) {
+        InkInline(.gap(.xs)) {
             if let onEditIdentity {
                 Button(action: onEditIdentity) {
-                    Group {
-                        if let emoji, !emoji.isEmpty {
-                            Text(emoji).font(.system(size: 11))
-                        } else {
-                            Image(systemName: "face.smiling")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                    .frame(minWidth: 18)
-                    .frame(height: 18)
-                    .padding(.horizontal, 2)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+                    if let emoji, !emoji.isEmpty { Text(emoji) } else { Image(systemName: "face.smiling") }
                 }
-                .buttonStyle(.plain)
-                .help(identityHelp)
+                .buttonStyle(.tool)
+                .accessibilityLabel("Workspace identity")
+                .inkTip(identityHelp)
             }
 
-            roundButton(
-                // Floating (on top): a window hovering over another. Neutral.
-                icon: keptOnTop ? "macwindow.on.rectangle" : "macwindow",
-                on: keptOnTop,
-                color: .primary,
-                action: onToggleKeptOnTop,
-                help: keptOnTop ? "Kept on top of other windows. Click to stop."
-                             : "Keep this window on top of other windows.")
+            // Floating (on top): a window hovering over another.
+            Button("Keep on top", systemImage: keptOnTop ? "macwindow.on.rectangle" : "macwindow", action: onToggleKeptOnTop)
+                .buttonStyle(.ink(.tool, on: keptOnTop))
+                .inkTip(keptOnTop ? "Kept on top of other windows. Click to stop."
+                                  : "Keep this window on top of other windows.")
 
             if let onToggleDock {
-                roundButton(
-                    // The tab's dock: a collapsible stack of tool panes
-                    // (lazygit, dev server) on the right. Collapse never
-                    // kills; the tenants' daemons keep running.
-                    icon: "sidebar.right",
-                    on: dockOpen,
-                    color: .primary,
-                    action: onToggleDock,
-                    help: dockOpen
+                // The tab's dock: a collapsible stack of tool panes
+                // (lazygit, dev server) on the right. Collapse never
+                // kills; the tenants' daemons keep running.
+                Button("Dock", systemImage: "sidebar.right", action: onToggleDock)
+                    .buttonStyle(.ink(.tool, on: dockOpen))
+                    .inkTip(dockOpen
                         ? "Collapse this tab's dock (its panes keep running)."
                         : "Open this tab's dock: side panes like lazygit or a dev server.")
             }
@@ -81,22 +66,5 @@ struct VigilWindowMark: View {
     private var identityHelp: String {
         let name = label.map { "“\($0)”. " } ?? ""
         return "\(name)Edit this workspace's emoji and name."
-    }
-
-    /// A subtle round button, glyph always in its colour on a faint disc:
-    /// a touch stronger when ON, fainter when OFF. No harsh fills or
-    /// borders; sized like the native traffic lights next to it.
-    private func roundButton(
-        icon: String, on: Bool, color: Color, action: @escaping () -> Void, help: String
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundColor(color)
-                .frame(width: 18, height: 18)
-                .background(Circle().fill(color.opacity(on ? 0.20 : 0.10)))
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 }

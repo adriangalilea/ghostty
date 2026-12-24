@@ -67,7 +67,7 @@ enum VigilChangesPanel {
             return
         }
         let window = NSWindow(contentViewController: NSHostingController(
-            rootView: view(pane: pane, repository: repository).frame(minWidth: 640, minHeight: 480)))
+            rootView: view(pane: pane, repository: repository).frame(minWidth: 640, minHeight: 480).vigilLook()))
         window.title = "Changes · \(title)"
         window.setContentSize(NSSize(width: 980, height: 720))
         window.isReleasedWhenClosed = false

@@ -151,39 +151,32 @@ struct NewWorkspaceSheet<Model: CreationModel>: View {
                     InkTabs($macId, model.creationMacs.map { InkTab($0.name, Optional($0.id)) })
                         .accessibilityLabel("Mac")
                 }
-                Section {
-                    choice(selected: resuming == nil) { Text("A new program") } action: { resuming = nil }
+                Section("What it runs") {
+                    choice("A new program", selected: resuming == nil) { resuming = nil }
                     if let cards {
-                        TextField("Resume a conversation: search", text: $search)
+                        InkField(text: $search, prompt: "Resume a conversation: search")
                             .autocorrectionDisabled()
                         ForEach(shown(cards), id: \.ref) { card in
-                            choice(selected: resuming?.ref == card.ref) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(card.name ?? String(card.ref.id.prefix(8))).lineLimit(1)
-                                    Text(cardDetail(card)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            } action: { resuming = card }
+                            choice(card.name ?? String(card.ref.id.prefix(8)), detail: cardDetail(card),
+                                   selected: resuming?.ref == card.ref) { resuming = card }
                         }
                     } else if let cardsProblem {
-                        Text(cardsProblem).font(.caption).foregroundStyle(.orange)
+                        InkNote(cardsProblem, .warning)
                     } else if mac != nil {
-                        Text("Reading \(mac?.name ?? "")'s conversations…").font(.caption).foregroundStyle(.secondary)
+                        Text("Reading \(mac?.name ?? "")'s conversations…").ink(.detail)
                     }
-                } header: {
-                    Text("What it runs")
                 }
                 if resuming == nil {
                     folderSection
                     commandSection
                 }
                 Section {
-                    TextField("Label (optional)", text: $label)
-                } footer: {
-                    Text("Shown in every sidebar; its random name otherwise.")
+                    InkField("Label (optional)", text: $label, detail: "Shown in every sidebar; its random name otherwise.")
                 }
             }
             createBar
         }
+        .inkControls()
         .onAppear {
             model.creationProblem = nil
             macId = startMac ?? model.creationMacs.filter(\.reachable).first.map(\.id)
@@ -242,23 +235,18 @@ struct NewWorkspaceSheet<Model: CreationModel>: View {
             ForEach(macId.map { model.recentFolders(onMac: $0) }?.filter { $0 != startFolder }.prefix(6).map { $0 } ?? [], id: \.self) {
                 folderRow($0)
             }
-            TextField("Another folder: /path or ~/path", text: $typedFolder)
-                .font(.callout.monospaced())
+            InkField(text: $typedFolder, prompt: "Another folder: /path or ~/path")
                 .autocorrectionDisabled()
         } header: {
             Text("Folder")
         } footer: {
-            if let mac { Text("Recent folders are where \(mac.name)'s panes work. A folder that is gone starts in its nearest parent.") }
+            if let mac { Text("Recent folders are where \(mac.name)'s panes work. A folder that is gone starts in its nearest parent.").ink(.detail) }
         }
     }
 
     private func folderRow(_ path: String) -> some View {
-        choice(selected: typedFolder.isEmpty && folder == path) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(Create.caption(path))
-                if path != "~" { Text(path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head) }
-            }
-        } action: {
+        choice(Create.caption(path), detail: path == "~" ? nil : path,
+               selected: typedFolder.isEmpty && folder == path) {
             folder = path
             typedFolder = ""
         }
@@ -268,13 +256,12 @@ struct NewWorkspaceSheet<Model: CreationModel>: View {
         Section {
             commandRow(nil)
             ForEach(commands, id: \.self) { commandRow($0) }
-            TextField("Another program", text: $typedCommand)
-                .font(.callout.monospaced())
+            InkField(text: $typedCommand, prompt: "Another program")
                 .autocorrectionDisabled()
         } header: {
             Text("Runs")
         } footer: {
-            Text(chosenCommand.map { "The pane runs `\($0)` in a login shell and closes when it exits." } ?? "A login shell.")
+            Text(chosenCommand.map { "The pane runs `\($0)` in a login shell and closes when it exits." } ?? "A login shell.").ink(.detail)
         }
     }
 
@@ -285,54 +272,48 @@ struct NewWorkspaceSheet<Model: CreationModel>: View {
     }
 
     private func commandRow(_ value: String?) -> some View {
-        choice(selected: typedCommand.isEmpty && command == value) {
-            Text(Create.name(of: value))
-        } action: {
+        choice(Create.name(of: value), selected: typedCommand.isEmpty && command == value) {
             command = value
             typedCommand = ""
         }
     }
 
-    private func choice<Content: View>(selected: Bool, @ViewBuilder _ content: () -> Content,
-                                       action: @escaping () -> Void) -> some View {
+    private func choice(_ label: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack {
-                content()
-                Spacer()
-                if selected { Image(systemName: "checkmark").fontWeight(.semibold) }
-            }
-            .contentShape(Rectangle())
+            InkRow(label: {
+                Text(label).lineLimit(1)
+                if let detail { Text(detail).ink(.detail).lineLimit(1).truncationMode(.head) }
+            }, trailing: {
+                if selected { Image(systemName: "checkmark").ink(.ink(.tint).weight(.semibold)) }
+            })
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.row)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// What will happen, said whole, and the one button that does it.
     private var createBar: some View {
-        VStack(spacing: 6) {
+        InkStack(.page.pad(.vertical, .edge).gap(.sm)) {
             if let failure = model.creationProblem {
-                Text(failure).font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
+                InkNote(failure, .warning)
             } else if let problem {
-                Text(problem).font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
+                InkNote(problem, .warning)
                 if let writer, let resuming, let macId {
                     Button("Move It to \(mac?.name ?? "this Mac")…") { model.move(resuming, running: writer, toMac: macId) }
                 }
             } else if let answer, let mac {
                 // What it lacks that does not stop it (a folder that is gone).
-                ForEach(answer.lacks(on: mac.name, program: checkAsk.program), id: \.self) {
-                    Text($0).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                }
+                ForEach(answer.lacks(on: mac.name, program: checkAsk.program), id: \.self) { Text($0).ink(.detail) }
             }
-            HStack {
-                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
-                Spacer()
+            InkInline(.gap(.sm)) {
+                Spacer(minLength: 0)
+                Button("Cancel", action: close).inkCancel()
                 Button(model.creationBusy ? "Creating…" : "Create and Open", action: create)
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.prominent).inkAnswer()
                     .disabled(problem != nil || model.creationBusy)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
+        .buttonStyle(.ink)
     }
 
     private func create() {

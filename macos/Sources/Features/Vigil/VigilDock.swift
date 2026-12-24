@@ -1,4 +1,5 @@
 import AppKit
+import Ink
 import SwiftUI
 
 /// One tab's dock: the right bar, a resizable stack of ordinary
@@ -153,7 +154,7 @@ final class VigilDockHost: NSView {
             // a minimum of its own would be laid out past the bar's edge,
             // over the terminal. It takes the room it is given and draws
             // nothing outside it.
-            let hosting = NSHostingView(rootView: AnyView(aside.view.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()))
+            let hosting = NSHostingView(rootView: AnyView(aside.view.vigilLook().frame(maxWidth: .infinity, maxHeight: .infinity).clipped()))
             hosting.sizingOptions = []
             hosting.clipsToBounds = true
             mount(hosting)
@@ -236,9 +237,9 @@ struct VigilDockStrip: View {
     var onClose: (Int) -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
+        InkInline(.pad(.horizontal, .xs).gap(.xs)) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 3) {
+                InkInline(.gap(.xs)) {
                     if let aside { asideChip(aside) }
                     ForEach(Array(tenants.enumerated()), id: \.1.id) { index, view in
                         chip(index: index, view: view)
@@ -246,65 +247,42 @@ struct VigilDockStrip: View {
                 }
             }
             Spacer(minLength: 0)
-            Button(action: onAdd) {
-                Image(systemName: "plus")
-                    .font(.system(size: 9, weight: .semibold))
-                    .frame(width: 16, height: 16)
-            }
-            .buttonStyle(.plain)
-            .help("New dock pane (a shell in this tab's directory).")
+            Button("New dock pane", systemImage: "plus", action: onAdd)
+                .inkTip("New dock pane (a shell in this tab's directory).")
         }
-        .padding(.horizontal, 6)
+        .buttonStyle(.tool)
         .frame(height: 26)
+        .vigilLook()
     }
 
     /// The aside's chip: what it is and whose, and on the one in front its
     /// way to a window of its own and its close (which ends nothing).
     private func asideChip(_ aside: AsideChip) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: aside.symbol).font(.system(size: 9, weight: .semibold))
-            Text(aside.title).font(.system(size: 10, weight: .medium)).lineLimit(1).frame(maxWidth: 160)
+        InkInline(.dockTab, on: aside.front) {
+            Image(systemName: aside.symbol)
+            Text(aside.title).lineLimit(1).frame(maxWidth: 160)
             if aside.front {
                 if aside.canPopOut {
-                    Button { onAside(.popOut) } label: {
-                        Image(systemName: "macwindow").font(.system(size: 8, weight: .semibold)).foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Move it to a window of its own.")
+                    Button("Window", systemImage: "macwindow") { onAside(.popOut) }
+                        .inkTip("Move it to a window of its own.")
                 }
-                Button { onAside(.close) } label: {
-                    Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Close it (nothing stops running).")
+                Button("Close", systemImage: "xmark") { onAside(.close) }
+                    .inkTip("Close it (nothing stops running).")
             }
         }
-        .padding(.horizontal, 6)
-        .frame(height: 18)
-        .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(aside.front ? 0.14 : 0.05)))
         .contentShape(Rectangle())
         .onTapGesture { onAside(.select) }
     }
 
     private func chip(index: Int, view: Ghostty.SurfaceView) -> some View {
         let on = index == active
-        return HStack(spacing: 3) {
+        return InkInline(.dockTab, on: on) {
             VigilDockTenantLabel(surface: view)
             if on {
-                Button { onClose(index) } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Close this dock pane (its process dies).")
+                Button("Close", systemImage: "xmark") { onClose(index) }
+                    .inkTip("Close this dock pane (its process dies).")
             }
         }
-        .padding(.horizontal, 6)
-        .frame(height: 18)
-        .background(
-            RoundedRectangle(cornerRadius: 5)
-                .fill(Color.primary.opacity(on ? 0.14 : 0.05)))
         .contentShape(Rectangle())
         .onTapGesture { onSelect(index) }
     }
@@ -320,7 +298,6 @@ private struct VigilDockTenantLabel: View {
 
     var body: some View {
         Text(label)
-            .font(.system(size: 10, weight: .medium))
             .lineLimit(1)
             .frame(maxWidth: 120)
             .onReceive(VigilSidebarSnapshots.shared.$built) { built in

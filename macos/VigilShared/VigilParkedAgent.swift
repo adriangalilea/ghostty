@@ -1,3 +1,4 @@
+import Ink
 import SwiftUI
 import VigilWire
 
@@ -252,29 +253,27 @@ struct PaneParkComposer<Editor: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Label(title, systemImage: draft.standing?.phase == .waking ? "sunrise" : "moon.zzz")
-                    .font(.caption.weight(.semibold))
+        InkStack(.gap(.sm)) {
+            InkInline {
+                Label(title, systemImage: draft.standing?.phase == .waking ? "sunrise" : "moon.zzz").ink(.label)
                 if let status = draft.standing {
                     controls(status)
                 }
                 if let message = draft.error ?? draft.standing.flatMap({ $0.recoveryAvailable || $0.transitionFailed ? $0.said : nil }) {
-                    Button { detail = message } label: { Image(systemName: "exclamationmark.circle") }
+                    Button { detail = message } label: { Image(systemName: InkSeverity.warning.symbol).ink(.ink(.tone(.warn))) }
                         .accessibilityLabel("Park needs attention")
                         .help(message)
                 }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
             .disabled(draft.busy)
             if draft.showsEditor {
                 editor()
-                HStack { draftButtons }
-                    .controlSize(.small)
+                InkInline { draftButtons }
                     .disabled(draft.words.isEmpty || draft.sending)
             }
         }
+        .buttonStyle(.ink)
+        .controlSize(.small)
         .alert("Park needs attention", isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
             Button("OK") { detail = nil }
         } message: { Text(detail ?? "") }
