@@ -225,7 +225,7 @@ private struct EditsView: View {
                 Label(listed ? "Hide the files" : "Each file's edits",
                       systemImage: listed ? "chevron.down" : "chevron.right")
             }
-            .buttonStyle(.ink(.button.fill(.clear).material(.flat)))
+            .buttonStyle(.quiet)
             if listed {
                 // A list that keeps the diff on screen under it.
                 ScrollView {
