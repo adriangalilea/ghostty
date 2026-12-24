@@ -543,7 +543,7 @@ struct ConversationView: View {
             }
             content
         }
-        .inkTheme { [ground] in $0.background = .ground(ground) }
+        .inkTheme { [ground] in $0.background = .color(ground) }
         .environment(\.showTerminal, showTerminal)
     }
 

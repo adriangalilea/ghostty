@@ -52,12 +52,6 @@ extension AgentState {
     var hue: Color { self == .idle ? tint.opacity(0.6) : tint }
 }
 
-extension InkBackground {
-    /// One colour that is neither light's nor dark's: the terminal's own ground, or
-    /// a page's paper, under what stands on it.
-    static func ground(_ color: Color) -> InkBackground { .gradient(light: [color], dark: [color]) }
-}
-
 extension Color {
     /// What waits on the person, wherever vigil says it.
     static let needsYou = Color.orange

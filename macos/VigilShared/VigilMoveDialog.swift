@@ -861,7 +861,7 @@ struct MoveDialog: View {
     private func row(_ group: Move.Group) -> some View {
         let kind = group.here.first?.kind ?? group.needs[0].kind
         return InkInline(align: .firstTextBaseline) {
-            Image(systemName: Self.symbol(kind)).ink(.size(.sm).ink(Self.pen(kind))).frame(width: metrics.font * 1.5)
+            Image(systemName: Self.symbol(kind)).ink(.size(.sm).ink(Self.pen(kind))).frame(width: metrics.symbolColumn)
             InkStack(.gap(.sm)) {
                 Text(group.title(home: model.home)).ink(.label)
                     .fixedSize(horizontal: false, vertical: true)
@@ -909,7 +909,7 @@ struct MoveDialog: View {
                     Image(systemName: "terminal").ink(.size(.sm).ink(.muted))
                 }
             }
-            .frame(width: metrics.font * 1.5)
+            .frame(width: metrics.symbolColumn)
             InkStack(.gap(.sm)) {
                 Text(line.name ?? Directory.folder(line.folder, home: model.home)).ink(.label).lineLimit(1)
                 Text(line.opens).ink(.detail).fixedSize(horizontal: false, vertical: true)

@@ -404,7 +404,7 @@ struct VigilDocuments: View {
         // The page's own paper, and its ink in what stands round it.
         .inkTheme { [ground = colour(typography.palette.ground), accent = colour(typography.palette.accent)] in
             $0.accent = accent
-            $0.background = .ground(ground)
+            $0.background = .color(ground)
         }
         .task { await model.start() }
         .onDisappear { model.stop() }

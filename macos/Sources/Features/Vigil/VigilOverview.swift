@@ -757,7 +757,7 @@ struct OverviewView: View {
                             InkKeyedTool(entry.keptOnTop ? "Kept on top. Click to stop." : "Keep on top",
                                          symbol: entry.keptOnTop ? "macwindow.on.rectangle" : "macwindow",
                                          key: "f", fires: focused) { onKeepOnTop(entry) }
-                            InkKeyedTool("Kill", symbol: "trash", key: "⌫", fires: focused) { onKill(entry) }
+                            InkKeyedTool("Kill", symbol: "trash", key: "⌫", fires: focused, tone: .bad) { onKill(entry) }
                         }
                         .inkOnPicture()
                         .opacity(focused ? 1 : Self.elsewhere)
