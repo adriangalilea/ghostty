@@ -108,19 +108,17 @@ struct VigilQuestions: View {
 }
 
 /// The lasting answer that let a post through to a member, said under the
-/// chat's newest such post with a way to end it (`Act.revoke`): the two
-/// members' next posts to each other wait for the person again.
+/// chat's newest such post with a way to end it (`Act.revoke`): the posts
+/// it covered wait for the person again.
 struct VigilLastingAnswer: View {
-    /// When it runs out, unix seconds; 0: it stands until ended.
-    let until: Double
+    let grant: Messages.Grant
     let revoke: () -> Void
 
     var body: some View {
         InkInline {
             Image(systemName: "checkmark.seal").ink(.size(.sm).ink(.muted))
-            Text("These two post to each other without asking you, " + (until > 0 ? "until " + Messages.clock(until, zone: .current) : "until you end it"))
-                .ink(.detail)
-            Button("End", action: revoke).buttonStyle(.ink).focusable(false)
+            Text(grant.words()).ink(.detail)
+            Button(grant.reach == .hqToAll ? "End for All" : "End", action: revoke).buttonStyle(.ink).focusable(false)
         }
     }
 }

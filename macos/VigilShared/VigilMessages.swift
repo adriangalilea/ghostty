@@ -764,7 +764,7 @@ struct VigilChatView: View {
                     }
                     ForEach(notes, id: \.self) { Text($0).ink(.detail) }
                     if revokes, let lasting = standing.standing?.min(by: { $0.key.raw < $1.key.raw }) {
-                        VigilLastingAnswer(until: lasting.value) {
+                        VigilLastingAnswer(grant: lasting.value) {
                             revoke(.revoke(post: standing.post.id, to: lasting.key), on: Self.key(standing.post.id, lasting.key))
                         }
                     }
