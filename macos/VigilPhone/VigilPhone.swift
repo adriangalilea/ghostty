@@ -83,7 +83,7 @@ struct PaneRef: Hashable {
 /// over tether's `vigil/1`, on the node vigil's authz endpoint runs), each
 /// Mac's directory (the `dir` stream, the same document the Mac's own
 /// remote sidebar reads) rendered as the sidebar's tree, and the attach
-/// path (a pane's `proxy` stream, handed to the surface as an fd). Nothing
+/// path (a pane's `proxy` streams, each handed to its terminal). Nothing
 /// here owns a workspace: the phone is a viewport, every fact stays on the Mac.
 @MainActor
 final class VigilPhone: ObservableObject {
@@ -418,6 +418,7 @@ final class VigilPhone: ObservableObject {
                         self.receipts.info("dir", "following", ["mac": host.name])
                     }
                     self.down[host.id] = nil
+                    for view in self.surfaces.values { view.askForStream() }
                     VigilAgents.learnNoteKey(of: host.id, node: node)
                 case .current:
                     self.down[host.id] = nil
@@ -1269,11 +1270,9 @@ final class VigilPhone: ObservableObject {
     /// looking at it (its Mac marks it viewed from the phone), and a wake
     /// in the background (a push, a notification's reply) has nobody
     /// looking. Every caller comes through here, so the rule is here alone.
-    func attach(_ host: Host, pane: String, preview: Bool = false) async throws -> Int32 {
+    private func attach(_ host: Host, pane: String) async throws -> Int32 {
         guard active else {
-            receipts.info("stream", "not opened: no scene is active", [
-                "mac": host.name, "pane": pane, "for": preview ? "preview" : "screen",
-            ])
+            receipts.info("stream", "not opened: no scene is active", ["mac": host.name, "pane": pane])
             throw WireError.refused("vigil is not on screen")
         }
         let stream = try await VigilLink.stream(linked(), device: host.id, .proxy(pane))
@@ -1289,7 +1288,7 @@ final class VigilPhone: ObservableObject {
             close(ours)
             await self?.receipts.info("stream", "ended", ["mac": host.name, "pane": pane, "how": "\(how)"])
         }
-        receipts.info("stream", preview ? "preview attached" : "attached", ["mac": host.name, "pane": pane, "fd": fds[0]])
+        receipts.info("stream", "attached", ["mac": host.name, "pane": pane, "fd": fds[0]])
         return fds[0]
     }
 
@@ -1561,19 +1560,20 @@ final class VigilPhone: ObservableObject {
 
     /// Every live surface is a full Metal renderer and a stream: seven
     /// focused full-grid renderers ran the phone hot, so six at most, the
-    /// screen's included. A dial in flight holds its slot, or every row of a fresh tree
-    /// passes the check at zero and dials at once.
+    /// screen's included.
     static let surfaceCap = 6
-    private var dialing: [String: Task<TerminalSurface, Error>] = [:]
 
-    /// The surface for a pane, dialing one if none exists; whoever asks
-    /// during a dial waits for that one. `nil` when the cap is reached (rows
-    /// show a placeholder; the screen always gets one: it evicts an idle
-    /// row's surface).
-    func surface(for ref: PaneRef, app: ghostty_app_t, screen: Bool) async throws -> TerminalSurface? {
-        if let existing = surfaces[ref.pane], existing.surface != nil { return existing }
-        if let dial = dialing[ref.pane] { return try await dial.value }
-        if surfaces.count + dialing.count >= Self.surfaceCap {
+    /// The surface for a pane, made if there is none; its stream comes on
+    /// its own (`connect`). `nil` when the cap is reached (rows show a
+    /// placeholder; the screen always gets one: it evicts an idle row's
+    /// surface) or the core made none.
+    func surface(for ref: PaneRef, app: ghostty_app_t, screen: Bool) -> TerminalSurface? {
+        if let existing = surfaces[ref.pane] {
+            // Shown again: a Mac that said no is asked again too.
+            existing.askForStream()
+            return existing
+        }
+        if surfaces.count >= Self.surfaceCap {
             guard screen, let victim = surfaces.keys.first(where: { $0 != ref.pane && $0 != presenting?.pane }) else {
                 receipts.info("surface", "cap reached; not shown", ["pane": ref.pane, "cap": Self.surfaceCap])
                 return nil
@@ -1581,30 +1581,63 @@ final class VigilPhone: ObservableObject {
             receipts.info("surface", "cap reached; evicted for the screen", ["pane": victim, "for": ref.pane])
             endSurface(victim)
         }
-        let dial = Task { try await self.dial(ref, app: app, screen: screen) }
-        dialing[ref.pane] = dial
-        defer { dialing[ref.pane] = nil }
-        return try await dial.value
-    }
-
-    private func dial(_ ref: PaneRef, app: ghostty_app_t, screen: Bool) async throws -> TerminalSurface {
-        let fd = try await attach(ref.host, pane: ref.pane, preview: !screen)
-        let view = TerminalSurface(app, pane: ref.pane, stream: fd)
-        view.onStreamEnd = { [weak self, weak view] in
-            guard let self, let view, self.surfaces[ref.pane] === view else { return }
-            self.receipts.warn("surface", "stream died; dropped, the screen re-dials", ["pane": ref.pane])
-            self.endSurface(ref.pane)
-            self.streamGeneration += 1
-        }
+        let view = TerminalSurface(app, pane: ref.pane)
+        guard view.surface != nil else { return nil }
+        view.onStreamWanted = { [weak self] in self?.connect(ref) }
         surfaces[ref.pane] = view
         return view
     }
 
-    /// Bumped when a live stream dies (the tether connection dropped on a
-    /// network change): every screen holding a dead surface re-dials.
-    @Published private(set) var streamGeneration = 0
+    /// The one loop that gets a terminal its stream, the first and every one
+    /// after a loss: dialed until its Mac answers, for as long as the
+    /// terminal stands, wants one and someone is looking. One per pane.
+    /// Anything that may have changed the answer calls it: the terminal
+    /// itself, the app back in front, its Mac followed again.
+    private var connecting: [String: Task<Void, Never>] = [:]
+
+    private func connect(_ ref: PaneRef) {
+        guard active, connecting[ref.pane] == nil,
+              let view = surfaces[ref.pane], view.wantsStream else { return }
+        connecting[ref.pane] = Task { [weak self] in
+            await self?.dial(ref, for: view)
+            guard let self, !Task.isCancelled else { return }
+            self.connecting[ref.pane] = nil
+        }
+    }
+
+    private func dial(_ ref: PaneRef, for view: TerminalSurface) async {
+        var pause = Duration.milliseconds(200)
+        // A stream lost as soon as it was given is no answer: without the
+        // pause, a Mac that takes and drops them would be dialed in a spin.
+        if let taken = view.streamTaken, taken.duration(to: .now) < .seconds(2) {
+            pause = .seconds(2)
+            try? await Task.sleep(for: pause)
+        }
+        while !Task.isCancelled, active, view.wantsStream {
+            do {
+                let fd = try await attach(ref.host, pane: ref.pane)
+                // A terminal ended meanwhile closes it.
+                view.take(stream: fd)
+                return
+            } catch WireError.refused(let why) {
+                // Left the screen during the dial: asked again when back.
+                guard active, !Task.isCancelled else { return }
+                receipts.error("surface", "its Mac refused the stream", ["pane": ref.pane, "why": why])
+                view.refused(why)
+                return
+            } catch {
+                receipts.warn("surface", "not reached; dialing again", [
+                    "pane": ref.pane, "mac": ref.host.name, "err": error, "pause": "\(pause)",
+                ])
+            }
+            // Nothing on the phone says when its network carries again.
+            try? await Task.sleep(for: pause)
+            pause = min(pause * 2, .seconds(2))
+        }
+    }
 
     func endSurface(_ pane: String) {
+        connecting.removeValue(forKey: pane)?.cancel()
         guard let view = surfaces.removeValue(forKey: pane) else { return }
         view.detach()
         receipts.info("surface", "ended", ["pane": pane, "live": surfaces.count])
@@ -1662,7 +1695,10 @@ final class VigilPhone: ObservableObject {
         guard self.active != active else { return }
         self.active = active
         receipts.info("scene", active ? "active" : "not active")
-        if active { allocatePreviews() }
+        if active {
+            allocatePreviews()
+            for view in surfaces.values { view.askForStream() }
+        }
     }
 
     /// A pane shown full screen here was seen: the fact belongs to ITS Mac

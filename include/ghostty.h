@@ -540,10 +540,11 @@ typedef struct {
   // Vigil: the tether root of the Mac that owns the daemon, reached
   // through this Mac's hub; NULL/empty = this Mac.
   const char* GHOSTTY_NULLABLE vigil_host;
-  // Vigil: an already-connected stream to the daemon (a socketpair end the
-  // embedder pumps to its own transport: tether on iOS); -1 = none. The
-  // surface reads and writes frames on it and closes it.
-  int vigil_fd;
+  // Vigil: the embedder dials the daemon over its own transport (tether on
+  // iOS) and hands each stream in with ghostty_surface_vigil_stream; the
+  // surface says it wants one by GHOSTTY_ACTION_VIGIL_TRANSPORT and its
+  // status (wants_stream).
+  bool vigil_handed_streams;
   // Vigil: focus never claims the daemon's pty size; only
   // ghostty_surface_vigil_claim does (a viewport mirroring another
   // client's grid).
@@ -1248,6 +1249,9 @@ GHOSTTY_API ghostty_surface_size_s ghostty_surface_size_for_grid(ghostty_surface
 GHOSTTY_API void ghostty_surface_vigil_claim(ghostty_surface_t, bool);
 GHOSTTY_API void ghostty_surface_vigil_viewport(ghostty_surface_t);
 GHOSTTY_API void ghostty_surface_vigil_redial(ghostty_surface_t);
+// A connected stream (a socketpair end) for a surface born with
+// vigil_handed_streams, which reads, writes and closes it from here on.
+GHOSTTY_API void ghostty_surface_vigil_stream(ghostty_surface_t, int);
 GHOSTTY_API uint64_t ghostty_surface_vigil_client_id(ghostty_surface_t);
 GHOSTTY_API void ghostty_surface_vigil_dump(ghostty_surface_t);
 typedef struct {
@@ -1255,6 +1259,7 @@ typedef struct {
   uint64_t pending_bytes;
   uint64_t written_bytes;
   bool stalled; // the writer waits on the peer to drain: input not delivered yet
+  bool wants_stream; // vigil_handed_streams: none here and none handed in
 } ghostty_vigil_transport_status_s;
 GHOSTTY_API ghostty_vigil_transport_status_s ghostty_surface_vigil_transport_status(ghostty_surface_t);
 GHOSTTY_API uint64_t ghostty_surface_vigil_screen_hash(ghostty_surface_t);

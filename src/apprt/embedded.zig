@@ -508,8 +508,9 @@ pub const Surface = struct {
         /// Vigil: ssh alias of the Mac owning the daemon (null = local).
         vigil_host: ?[*:0]const u8 = null,
 
-        /// Vigil: a pre-connected stream to the daemon (-1 = none).
-        vigil_fd: c_int = -1,
+        /// Vigil: the embedder dials the daemon and hands each stream in
+        /// (ghostty_surface_vigil_stream).
+        vigil_handed_streams: bool = false,
 
         /// Vigil: focus never claims the pty size; only
         /// ghostty_surface_vigil_claim does.
@@ -640,7 +641,7 @@ pub const Surface = struct {
                 config.@"vigil-host" = try config.arenaAlloc().dupeSentinel(u8, host, 0);
             }
         }
-        if (opts.vigil_fd >= 0) config.@"vigil-fd" = opts.vigil_fd;
+        config.@"vigil-handed-streams" = opts.vigil_handed_streams;
         config.@"vigil-explicit-claim" = opts.vigil_explicit_claim;
 
         // Initialize our surface right away. We're given a view that is
@@ -2060,6 +2061,16 @@ pub const CAPI = struct {
         surface.core_surface.vigilRedial();
     }
 
+    /// Vigil: a connected stream for a surface born with
+    /// `vigil_handed_streams`, its to read, write and close.
+    export fn ghostty_surface_vigil_stream(surface: *Surface, fd: c_int) void {
+        switch (surface.core_surface.io.backend) {
+            .attach => |*attach| attach.vigilStream(fd),
+            else => unreachable,
+        }
+        surface.core_surface.vigilRedial();
+    }
+
     export fn ghostty_surface_vigil_client_id(surface: *Surface) u64 {
         return surface.core_surface.vigilClientId();
     }
@@ -2087,7 +2098,7 @@ pub const CAPI = struct {
     export fn ghostty_surface_vigil_transport_status(surface: *Surface) termio.Attach.TransportStatus {
         return switch (surface.core_surface.io.backend) {
             .attach => |*attach| attach.transportStatus(),
-            else => .{ .state = 0, .pending_bytes = 0, .written_bytes = 0, .stalled = false },
+            else => .{ .state = 0, .pending_bytes = 0, .written_bytes = 0, .stalled = false, .wants_stream = false },
         };
     }
 

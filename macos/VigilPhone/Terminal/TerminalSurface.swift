@@ -3,9 +3,9 @@ import SwiftUI
 import UIKit
 
 /// The UIView for a terminal surface on the phone: libghostty's Metal
-/// terminal, attached to a vigild pane over the app's transport (the
-/// stream it reads is a descriptor the app owns, a socketpair end
-/// bridged to tether).
+/// terminal, attached to a vigild pane over the app's transport (each
+/// stream it reads is a socketpair end bridged to tether, handed in by the
+/// app; the terminal outlives them all).
 ///
 /// Four facts about a surface are FOUR properties here, never
 /// inferred from one another (the phone's whole first day of bugs was
@@ -43,12 +43,12 @@ final class TerminalSurface: UIView, ObservableObject {
     /// A phone reads at 8pt (the Mac's 13 minus five loupe taps).
     private static let fontSize: Float32 = 8
 
-    /// A surface reading `pane`'s stream from `stream`, a descriptor it
-    /// owns from here on (the attach closes it). It never claims the
-    /// pane's pty size by focus: only an own-size screen claims,
+    /// A terminal on `pane`, born with no stream: it says when it wants one
+    /// (`onStreamWanted`), at birth and after every loss. It never claims
+    /// the pane's pty size by focus: only an own-size screen claims,
     /// explicitly (`claimSize`), and a fit viewport mirrors the owner's
     /// grid.
-    init(_ app: ghostty_app_t, pane: String, stream: Int32) {
+    init(_ app: ghostty_app_t, pane: String) {
         paneId = pane
         // A non-zero initial frame so the render layer is never 0×0.
         super.init(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
@@ -67,7 +67,7 @@ final class TerminalSurface: UIView, ObservableObject {
         config.scale_factor = appliedScale
         config.font_size = Self.fontSize
         config.context = GHOSTTY_SURFACE_CONTEXT_WINDOW
-        config.vigil_fd = stream
+        config.vigil_handed_streams = true
         config.vigil_explicit_claim = true
         surface = pane.withCString { attach in
             config.vigil_attach = attach
@@ -625,19 +625,68 @@ final class TerminalSurface: UIView, ObservableObject {
         receipt("renderer health", ["healthy": healthy])
     }
 
-    /// The owner's hook: a dead stream is the transport's fact, the
-    /// app decides (re-dial, drop).
-    var onStreamEnd: (() -> Void)?
+    // MARK: The stream: handed in by the owner, lost and handed in again
 
-    /// The attach's stream opened or was lost. A lost one is not made again
-    /// by the core (its descriptor was the app's): this view is over, and
-    /// its owner dials a new one.
+    /// Where this terminal stands with its pane. The picture and everything
+    /// else about the view outlive a stream.
+    enum Link: Equatable {
+        /// No stream has carried its screen yet.
+        case attaching
+        case connected
+        /// Its stream was lost; the last picture stays up.
+        case reconnecting
+        /// Its Mac answered no (no such pane), in its words.
+        case refused(String)
+    }
+    @Published private(set) var link = Link.attaching
+
+    /// The owner's hook: this terminal wants a stream (`take`).
+    var onStreamWanted: (() -> Void)?
+
+    /// The core's own word: it has no stream and none is on its way in.
+    var wantsStream: Bool {
+        guard let surface else { return false }
+        return ghostty_surface_vigil_transport_status(surface).wants_stream
+    }
+
+    /// When its last stream was handed in.
+    private(set) var streamTaken: ContinuousClock.Instant?
+
+    /// `stream`, a connected descriptor, is this terminal's from here on.
+    func take(stream: Int32) {
+        guard let surface else { close(stream); return }
+        streamTaken = .now
+        ghostty_surface_vigil_stream(surface, stream)
+    }
+
+    func refused(_ why: String) {
+        link = .refused(why)
+    }
+
+    /// The attach's stream opened, waits on its peer, or was lost.
     func transportDidChange() {
         guard let surface else { return }
         let status = ghostty_surface_vigil_transport_status(surface)
-        guard status.state == 2 else { return }
-        receipt("stream ended", ["queued": Int(status.pending_bytes), "written": Int(status.written_bytes)])
-        onStreamEnd?()
+        if status.state == 1, link != .connected {
+            link = .connected
+            receipt("connected")
+            // A size asked for is claimed on this stream (`layoutSubviews`).
+            setNeedsLayout()
+        } else if status.state != 1, link == .connected {
+            link = .reconnecting
+            // The daemon gave the size to someone else with this client
+            // gone: nothing is claimed until the next stream claims it.
+            sizeClaimed = false
+            sizeAcknowledged = false
+            receipt("stream lost", ["queued": Int(status.pending_bytes), "written": Int(status.written_bytes)])
+        }
+        askForStream()
+    }
+
+    /// Asks again, if none has come: something that may have changed the
+    /// last answer happened (the app back in front, its Mac followed again).
+    func askForStream() {
+        if wantsStream { onStreamWanted?() }
     }
 
     // MARK: Layout: the ONE authority
@@ -689,7 +738,7 @@ final class TerminalSurface: UIView, ObservableObject {
                 lastMirrorGrid = g
             }
         }
-        if sizeClaimRequested, !sizeClaimed, presentation.grid == nil,
+        if sizeClaimRequested, !sizeClaimed, link == .connected, presentation.grid == nil,
            attended, UIApplication.shared.applicationState == .active,
            window?.windowScene?.activationState == .foregroundActive {
             ghostty_surface_vigil_claim(surface, true)

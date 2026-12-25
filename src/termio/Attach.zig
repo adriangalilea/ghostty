@@ -52,10 +52,14 @@ cwd: ?[]const u8,
 /// The daemon is never spawned remotely.
 host: ?[]const u8,
 
-/// A stream handed in already connected (iOS: a socketpair end the app
-/// bridges to a tether stream). The transport is the embedder's; this
-/// backend only speaks frames on whatever fd it is given.
-given_fd: ?posix.fd_t,
+/// The embedder dials (iOS: each stream is a socketpair end the app bridges
+/// to a tether stream) and hands every connected stream in with
+/// `vigilStream`, the first one like any after a loss. This backend speaks
+/// frames on it, closes it, and says when it is lost (transport 2).
+handed: bool,
+
+/// The stream handed in and not taken up yet; -1 = none.
+next_fd: std.atomic.Value(posix.fd_t) = .init(-1),
 
 /// Ownership policy: false = focus claims the pty size (a Mac surface,
 /// presence beats attention); true = only `vigilClaim` does.
@@ -69,7 +73,7 @@ alloc: Allocator,
 
 /// Read side: the socket; -1 until threadEnter.
 sock_fd: posix.fd_t = -1,
-/// Write side: the same socket (a given fd may be one too).
+/// Write side: the same socket.
 write_fd: posix.fd_t = -1,
 
 /// Guards every descriptor another thread may shut down: `dialing_fd`, and
@@ -133,14 +137,21 @@ pub const TransportStatus = extern struct {
     pending_bytes: u64,
     written_bytes: u64,
     stalled: bool,
+    wants_stream: bool, // `handed`: none here and none on its way in
 };
 
 pub fn transportStatus(self: *const Attach) TransportStatus {
+    // Read before the state: the read thread leaves state 2 before it takes
+    // a stream, so none waiting here and state 2 after is a stream wanted,
+    // never one just taken.
+    const waiting = self.next_fd.load(.acquire) >= 0;
+    const state = self.transport_state.load(.acquire);
     return .{
-        .state = self.transport_state.load(.acquire),
+        .state = state,
         .pending_bytes = self.pending_bytes.load(.monotonic),
         .written_bytes = self.written_bytes.load(.monotonic),
         .stalled = self.stalled.load(.acquire),
+        .wants_stream = self.handed and !waiting and state == 2,
     };
 }
 
@@ -164,9 +175,9 @@ pub const Config = struct {
     id: []const u8,
     cwd: ?[]const u8 = null,
     host: ?[]const u8 = null,
-    /// A pre-connected stream (the embedder's transport); overrides both
-    /// the local socket and the hub.
-    fd: ?posix.fd_t = null,
+    /// The embedder hands the streams in; overrides both the local socket
+    /// and the hub.
+    handed: bool = false,
     explicit_claim: bool = false,
 };
 
@@ -179,13 +190,14 @@ pub fn init(alloc: Allocator, cfg: Config) !Attach {
         .id = try alloc.dupe(u8, cfg.id),
         .cwd = if (cfg.cwd) |v| try alloc.dupe(u8, v) else null,
         .host = if (cfg.host) |v| if (v.len > 0) try alloc.dupe(u8, v) else null else null,
-        .given_fd = cfg.fd,
+        .handed = cfg.handed,
         .explicit_claim = explicit_claim,
         .client_id = client_id,
     };
 }
 
 pub fn deinit(self: *Attach) void {
+    if (self.takeStream()) |fd| sys.close(fd) else |_| {}
     self.alloc.free(self.id);
     if (self.cwd) |v| self.alloc.free(v);
     if (self.host) |v| self.alloc.free(v);
@@ -298,6 +310,11 @@ fn sever(self: *Attach) void {
     if (self.dialing_fd >= 0) sys.shutdown(self.dialing_fd);
 }
 
+/// Which way this client reaches the daemon, as its hello says it.
+fn clientKind(self: *const Attach) []const u8 {
+    return if (self.handed) "app" else if (self.host != null) "remote" else "surface";
+}
+
 /// Hello: who this client is, for the daemon's receipts.
 fn sendHello(self: *Attach, kind: []const u8) void {
     var buf: [64]u8 = undefined;
@@ -324,10 +341,11 @@ pub fn threadEnter(
     // another Mac's. A view creates nothing: a pane's daemon is its home's
     // to start (the app's `PaneLife`), and a view that finds none says so
     // (transport 2) and dials when told to (`vigilRedial`).
-    if (self.given_fd) |given| {
-        self.sock_fd = given;
-        self.write_fd = given;
-        log.info("attach: {s} on a given fd {d}", .{ self.id, given });
+    if (self.handed) {
+        // The embedder dials: the read thread takes the stream when it is
+        // handed in, and stands not connected until then.
+        self.sock_fd = -1;
+        self.write_fd = -1;
     } else if (self.host) |host| {
         // A Mac out of reach at mount (asleep, its hub restarting) is no
         // ended pane: the read thread dials it again, as after any loss
@@ -364,7 +382,7 @@ pub fn threadEnter(
         // Hello, then our size once it is real. The size is RECORDED by the
         // daemon; it is applied to the pty only while this client owns the
         // size (claimed on focus, or adopted when nobody owns it yet).
-        self.sendHello(if (self.given_fd != null) "app" else if (self.host != null) "remote" else "surface");
+        self.sendHello(self.clientKind());
         self.sendResize(.connect);
     }
     // Runs before the descriptor's errdefer above: the writer may hold the
@@ -509,7 +527,7 @@ test "Vigil remote focus cannot claim; only input intent can" {
 }
 
 test "Vigil phone mirror sends no size before its viewport is laid out" {
-    var attach = try Attach.init(std.testing.allocator, .{ .id = "test", .fd = 1, .explicit_claim = true });
+    var attach = try Attach.init(std.testing.allocator, .{ .id = "test", .handed = true, .explicit_claim = true });
     defer attach.deinit();
     attach.write_fd = 1;
     // Born in a placeholder frame: its guessed grid is never sent (the
@@ -522,7 +540,7 @@ test "Vigil phone mirror sends no size before its viewport is laid out" {
 }
 
 test "Vigil phone focus cannot claim and hello identifies a mirror" {
-    var attach = try Attach.init(std.testing.allocator, .{ .id = "test", .fd = 1, .explicit_claim = true });
+    var attach = try Attach.init(std.testing.allocator, .{ .id = "test", .handed = true, .explicit_claim = true });
     defer attach.deinit();
     attach.write_fd = 1;
     var td: termio.Termio.ThreadData = undefined;
@@ -903,9 +921,6 @@ fn readThreadMain(
             }
             if (closing.load(.acquire)) return;
             self.setTransport(2);
-            // The phone's stream is the embedder's: it is told the stream
-            // is lost and makes another view on a new one.
-            if (self.given_fd != null) return;
         }
         // The quit pipe stays armed throughout, so a teardown mid-redial
         // returns at once.
@@ -930,9 +945,13 @@ fn readThreadMain(
 /// comes back here), and when that finds no daemon the view stands "not
 /// connected" and this thread waits, asleep, for the embedder to say dial
 /// again (`vigilRedial`: the app saw the pane's daemon start, or the
-/// person asked). It starts no daemon: a view owns no pane's life.
+/// person asked). It starts no daemon: a view owns no pane's life. Where
+/// the embedder dials (`handed`), this waits the same way for the stream
+/// it hands in.
 fn reconnect(self: *Attach, closing: *std.atomic.Value(bool), quit: posix.fd_t) ?posix.fd_t {
-    if (self.host) |host| {
+    if (self.handed) {
+        log.info("attach: {s} has no stream; waiting for one to be handed in", .{self.id});
+    } else if (self.host) |host| {
         log.warn("attach: remote {s} on {s} stream ended; dialing it again through the hub", .{ self.id, host });
     } else {
         log.warn("attach: {s} has no stream; dialing its daemon once", .{self.id});
@@ -960,8 +979,9 @@ fn reconnect(self: *Attach, closing: *std.atomic.Value(bool), quit: posix.fd_t) 
     var pause_ms: u64 = 200;
     while (true) {
         if (closing.load(.acquire)) return null;
+        // Before a handed-in stream is taken (`transportStatus`).
         self.setTransport(0);
-        const dialed = if (self.host) |host| self.connectHub(host) else self.connectSock();
+        const dialed = if (self.handed) self.takeStream() else if (self.host) |host| self.connectHub(host) else self.connectSock();
         if (dialed) |nfd| {
             self.write_mutex.lockUncancelable(global.io());
             self.write_closed = false;
@@ -980,14 +1000,17 @@ fn reconnect(self: *Attach, closing: *std.atomic.Value(bool), quit: posix.fd_t) 
             t.setName(global.io(), "io-writer") catch {};
             self.write_thread = t;
             self.setStream(nfd);
-            self.sendHello(if (self.host != null) "remote" else "surface");
+            self.sendHello(self.clientKind());
             self.sendResize(.reconnect);
             self.setTransport(1);
             // warn, not info: the receipt must reach the unified log in a
             // release build; "I saw no overlay" is not a fact.
             log.warn("attach: {s} reattached in place after {d}ms", .{ self.id, sys.since(began) });
             return nfd;
-        } else |err| if (self.host != null) {
+        } else |err| if (self.handed) {
+            self.setTransport(2);
+            if (!self.awaitRedial(quit, null)) return null;
+        } else if (self.host != null) {
             log.info("attach: remote {s} not reached yet ({}); again in {d}ms", .{ self.id, err, pause_ms });
             // Woken at once by teardown or by an asked redial.
             if (!self.awaitRedial(quit, pause_ms)) return null;
@@ -1030,6 +1053,46 @@ fn awaitRedial(self: *Attach, quit: posix.fd_t, within_ms: ?u64) bool {
 pub fn vigilRedial(self: *Attach) void {
     if (self.redial_pipe[1] < 0) return;
     _ = sys.write(self.redial_pipe[1], "r") catch {};
+}
+
+/// The embedder hands in a connected stream (`handed`), this backend's to
+/// close from here on; the read thread is told apart (`vigilRedial`) and
+/// takes it when it has none. One not taken yet is replaced. Any thread.
+pub fn vigilStream(self: *Attach, fd: posix.fd_t) void {
+    assert(self.handed);
+    const old = self.next_fd.swap(fd, .acq_rel);
+    if (old >= 0) sys.close(old);
+}
+
+fn takeStream(self: *Attach) error{NoStream}!posix.fd_t {
+    const fd = self.next_fd.swap(-1, .acq_rel);
+    return if (fd >= 0) fd else error.NoStream;
+}
+
+test "Vigil a stream handed in is taken once, and one never taken is closed" {
+    const first = try compat_fd.pipe();
+    defer sys.close(first[0]);
+    const second = try compat_fd.pipe();
+    defer sys.close(second[0]);
+    var byte: [1]u8 = undefined;
+    {
+        var attach = try Attach.init(std.testing.allocator, .{ .id = "test", .handed = true });
+        defer attach.deinit();
+        try std.testing.expectError(error.NoStream, attach.takeStream());
+        try std.testing.expect(!attach.transportStatus().wants_stream);
+        attach.setTransport(2);
+        try std.testing.expect(attach.transportStatus().wants_stream);
+        attach.vigilStream(first[1]);
+        try std.testing.expect(!attach.transportStatus().wants_stream);
+        attach.vigilStream(second[1]);
+        // The replaced stream's other end reads its end.
+        try std.testing.expectEqual(@as(usize, 0), try posix.read(first[0], &byte));
+        const taken = try attach.takeStream();
+        try std.testing.expectEqual(second[1], taken);
+        try std.testing.expectError(error.NoStream, attach.takeStream());
+        attach.vigilStream(taken);
+    }
+    try std.testing.expectEqual(@as(usize, 0), try posix.read(second[0], &byte));
 }
 
 /// Thread-local state: the socket and the reader.

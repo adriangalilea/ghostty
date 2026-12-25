@@ -1170,10 +1170,11 @@ command: ?Command = null,
 /// never in a config file.
 @"vigil-host": ?[:0]const u8 = null,
 
-/// Vigil: an already-connected stream to `vigil-attach`'s daemon, owned
-/// by the embedder's transport (a socketpair end on iOS, bridged to a
-/// tether stream). -1 = none. Set per-surface through the embedding API only.
-@"vigil-fd": i32 = -1,
+/// Vigil: the embedder dials `vigil-attach`'s daemon itself (iOS: a
+/// socketpair end bridged to a tether stream) and hands every stream to the
+/// surface, the first one like any after a loss. Set per-surface through the
+/// embedding API only.
+@"vigil-handed-streams": bool = false,
 
 /// Vigil: ownership policy for the daemon's pty size. `false` (default):
 /// the surface claims the size whenever it gains focus, presence beats

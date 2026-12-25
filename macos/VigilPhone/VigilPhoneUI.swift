@@ -1102,34 +1102,48 @@ struct PanePreview: View {
         .frame(height: height)
         .clipShape(ContainerRelativeShape())
         .ink(.radius(.md).edge(.hairline))
-        // The model hands this row a slot by its place in the viewport;
-        // a row dials only while it holds one, and drops its view (the
-        // model already ended the surface) when the slot moves on.
-        .task(id: wanted) {
-            if wanted { await load() } else { surfaceView = nil; denied = false }
-        }
-        .onChange(of: model.streamGeneration) { _, _ in
-            guard wanted, surfaceView?.surface == nil else { return }
-            surfaceView = nil
-            Task { await load() }
-        }
-        // Its Mac is followed again: a dial that failed meanwhile is made now.
-        .onChange(of: model.reachable(ref.host)) { _, reachable in
-            guard reachable, wanted, surfaceView?.surface == nil else { return }
-            Task { await load() }
+        // The model hands this row a slot by its place in the viewport; a
+        // row shows a terminal only while it holds one, and drops its view
+        // (the model already ended the surface) when the slot moves on. Back
+        // on the tree it asks again: the screen may have taken its place.
+        .task(id: [wanted, model.presenting == nil]) {
+            guard wanted else { surfaceView = nil; denied = false; return }
+            guard model.presenting == nil else { return }
+            surfaceView = model.surface(for: ref, app: core.app, screen: false)
+            denied = surfaceView == nil
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(HomeView.treeSpace)) } action: { model.rowFrame(ref, $0) }
         .onDisappear { model.rowDisappeared(ref) }
     }
 
     private var wanted: Bool { model.previewed.contains(ref.pane) }
+}
 
-    private func load() async {
-        do {
-            guard let view = try await model.surface(for: ref, app: core.app, screen: false) else { denied = true; return }
-            surfaceView = view
-        } catch {
-            model.receipts.error("surface", "preview failed", ["pane": ref.pane, "err": error])
+/// Where the terminal on screen stands with its pane, over it: nothing
+/// while it is connected, a small mark over the last picture while its
+/// stream is made again.
+private struct TerminalLinkNote: View {
+    @ObservedObject var surface: TerminalSurface
+    @EnvironmentObject private var core: TerminalCore
+
+    var body: some View {
+        switch surface.link {
+        case .connected:
+            EmptyView()
+        case .attaching:
+            InkEmpty("Attaching", busy: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .reconnecting:
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Reconnecting").ink(.caption)
+            }
+            .inkFloating(.float.radius(.capsule).pad(.horizontal, .edge).pad(.vertical, .sm))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        case .refused(let why):
+            InkEmpty("Not attached", detail: why, tone: .bad)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(core.background)
         }
     }
 }
@@ -1495,11 +1509,10 @@ struct PaneScreen: View {
     @Environment(\.scenePhase) private var phase
     @State private var surfaceView: TerminalSurface?
     @State private var current: PaneRef
-    @State private var error: String?
+    @State private var noTerminal = false
     @State private var ownSize = false
     @State private var fitZoom: CGFloat = 1
     @State private var screenVisible = false
-    @State private var entryGeneration = UUID()
     /// What the screen shows: a pane opens on its terminal, an agent pane on
     /// its conversation once the person turned it there; the toggle switches.
     @State private var mode: Mode
@@ -1615,12 +1628,7 @@ struct PaneScreen: View {
             }
         }
         .onChange(of: node, initial: true) { _, _ in model.refreshParkDrafts(current) }
-        .onChange(of: model.reachable(current.host)) { _, reachable in
-            model.refreshParkDrafts(current)
-            // Its Mac is followed again: a terminal with no stream dials now.
-            guard reachable, mode == .terminal, surfaceView?.surface == nil else { return }
-            Task { await enter(current, claim: true) }
-        }
+        .onChange(of: model.reachable(current.host)) { _, _ in model.refreshParkDrafts(current) }
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar { toolbar }
@@ -1629,7 +1637,7 @@ struct PaneScreen: View {
         .sheet(isPresented: $showingWatches) { PhonePaneWatches(ref: current) }
         .task {
             screenVisible = true
-            await show(current)
+            show(current)
         }
         // Opened by an activity's Reply while this pane already shows.
         .onChange(of: parked?.ticket) { _, ticket in
@@ -1639,7 +1647,7 @@ struct PaneScreen: View {
                 ownSize = false
                 if mode != .conversation || phase != .active { releaseConversation() }
             }
-            if screenVisible, mode == .terminal { Task { await enter(current, claim: ticket == nil) } }
+            if screenVisible, mode == .terminal { enter(current, claim: ticket == nil) }
         }
         .onChange(of: parked?.parkedConversationTicket) {
             guard mode == .terminal || mode == .conversation else { return }
@@ -1648,7 +1656,7 @@ struct PaneScreen: View {
             leave()
             if next != .conversation { releaseConversation() }
             mode = next
-            if screenVisible { Task { await show(current) } }
+            if screenVisible { show(current) }
         }
         .onChange(of: model.typeInto) { _, ref in
             guard parked == nil, let ref, ref == current, let surfaceView else { return }
@@ -1659,16 +1667,6 @@ struct PaneScreen: View {
             guard let view = surfaceView, grid != nil else { return }
             view.updateSizeOwner(owner ?? "")
             if !view.sizeClaimRequested { ownSize = false }
-        }
-        .onChange(of: model.streamGeneration) { _, _ in
-            guard screenVisible, phase == .active, mode == .terminal else { return }
-            guard surfaceView?.surface == nil else { return }
-            model.receipts.warn("pane", "stream died on screen; re-dialing", ["pane": current.pane])
-            // A reconnect is no act of yours: the size stays whose it was.
-            let held = ownSize
-            leave()
-            error = nil
-            Task { await enter(current, claim: held) }
         }
         .onDisappear {
             screenVisible = false
@@ -1682,7 +1680,6 @@ struct PaneScreen: View {
             switch now {
             case .background, .inactive:
                 model.receipts.info("pane", "scene left; yielding", ["pane": current.pane, "phase": "\(now)"])
-                entryGeneration = UUID()
                 surfaceView?.claimSize(false)
                 surfaceView?.keyboardWanted = false
                 surfaceView?.attended = false
@@ -1690,16 +1687,11 @@ struct PaneScreen: View {
                 conversation?.stop()
             case .active:
                 guard screenVisible else { return }
-                if mode == .conversation { Task { await show(current) } }
-                guard mode == .terminal else { return }
+                guard mode == .conversation || mode == .terminal else { return }
                 model.receipts.info("pane", "active again", ["pane": current.pane])
-                if let view = surfaceView, view.surface != nil {
-                    view.attended = parked == nil
-                    view.refreshFromDaemon()
-                    if parked == nil { setOwnSize(true) }
-                } else {
-                    Task { await enter(current, claim: true) }
-                }
+                show(current)
+                // A stream that outlived the pause may have missed output.
+                if mode == .terminal { surfaceView?.refreshFromDaemon() }
             @unknown default: break
             }
         }
@@ -1716,10 +1708,8 @@ struct PaneScreen: View {
                     } else {
                         SurfaceHost(view: surfaceView, purpose: "own screen", interactive: true, visible: true) { _, _ in .own }
                     }
-                } else if let error {
-                    InkEmpty("Not attached", detail: error, tone: .bad)
-                } else {
-                    InkEmpty("Attaching", busy: true)
+                } else if noTerminal {
+                    InkEmpty("No terminal", detail: "The terminal could not be made on this iPhone.", tone: .bad)
                 }
                 if let surfaceView, parked == nil {
                     ArrowStick(
@@ -1733,6 +1723,10 @@ struct PaneScreen: View {
         }
         .ignoresSafeArea(.container, edges: [.top, .bottom])
         .ignoresSafeArea(.keyboard)
+        // Inside the safe area, so the mark clears the toolbar.
+        .overlay {
+            if let surfaceView { TerminalLinkNote(surface: surfaceView).allowsHitTesting(false) }
+        }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -1820,7 +1814,7 @@ struct PaneScreen: View {
     /// Brings `ref` on screen in the current mode: its conversation (its
     /// feed followed; the terminal untouched, so the Mac keeps its size),
     /// or its terminal, claimed (you opened it).
-    private func show(_ ref: PaneRef) async {
+    private func show(_ ref: PaneRef) {
         guard screenVisible, current == ref, phase == .active else { return }
         if mode != .terminal {
             model.present(ref)
@@ -1833,7 +1827,7 @@ struct PaneScreen: View {
             }
             conversation?.start()
         } else {
-            await enter(ref, claim: true)
+            enter(ref, claim: true)
         }
     }
 
@@ -1849,11 +1843,11 @@ struct PaneScreen: View {
         model.receipts.info("pane", "\(next)", ["pane": current.pane])
         switch next {
         case .terminal:
-            Task { await enter(current, claim: true) }
+            enter(current, claim: true)
         case .conversation:
             leave()
             if conversation?.key != Conversation.key(current) { conversation = Conversation.phone(current) }
-            Task { await show(current) }
+            show(current)
         case .changes, .documents, .messages:
             leave()
             model.present(current)
@@ -1866,42 +1860,23 @@ struct PaneScreen: View {
     /// phone claims when you open a pane, the Mac takes it back when you work
     /// in that pane there (and the phone then shows the Mac's grid, without
     /// taking it back on its own), the size button switches either way.
-    private func enter(_ ref: PaneRef, claim: Bool) async {
+    private func enter(_ ref: PaneRef, claim: Bool) {
         guard screenVisible, phase == .active, mode == .terminal else { return }
-        let generation = UUID()
-        entryGeneration = generation
         model.present(ref)
         model.receipts.info("pane", "screen", ["pane": ref.pane])
-        do {
-            guard let view = try await model.surface(for: ref, app: core.app, screen: true) else { error = "no surface"; return }
-            guard !Task.isCancelled, screenVisible, phase == .active, mode == .terminal,
-                  entryGeneration == generation, current == ref else {
-                model.receipts.info("pane", "attached after presentation ended; no claim", ["pane": ref.pane])
-                return
-            }
-            view.accessory = makeAccessory(for: view)
-            view.attended = parked == nil
-            surfaceView = view
-            error = nil
-            if claim && parked == nil { setOwnSize(true) }
-            // Opened by an activity's Reply: the terminal's own keyboard comes up.
-            if parked == nil, model.typeInto == ref { model.typeInto = nil; view.keyboardWanted = true }
-        } catch {
-            guard entryGeneration == generation, screenVisible else { return }
-            self.error = "\(error)"
-            model.receipts.error("pane", "attach failed", ["pane": ref.pane, "err": error])
-            // What the Mac refused (no such pane) stays said. A Mac not
-            // reached is dialed again for as long as this pane is on screen:
-            // nothing on the phone says when its network carries again.
-            if case WireError.refused = error { return }
-            try? await Task.sleep(for: .seconds(2))
-            guard entryGeneration == generation, current == ref else { return }
-            await enter(ref, claim: claim)
-        }
+        let view = model.surface(for: ref, app: core.app, screen: true)
+        noTerminal = view == nil
+        surfaceView = view
+        guard let view else { return }
+        view.accessory = makeAccessory(for: view)
+        guard parked == nil else { return view.attended = false }
+        view.attended = true
+        if claim { setOwnSize(true) }
+        // Opened by an activity's Reply: the terminal's own keyboard comes up.
+        if model.typeInto == ref { model.typeInto = nil; view.keyboardWanted = true }
     }
 
     private func leave() {
-        entryGeneration = UUID()
         ownSize = false
         guard let view = surfaceView else { return }
         view.claimSize(false)
@@ -1924,7 +1899,7 @@ struct PaneScreen: View {
         current = other
         fitZoom = 1
         mode = Self.opens(other)
-        Task { await show(other) }
+        show(other)
     }
 
     private func setOwnSize(_ own: Bool) {
